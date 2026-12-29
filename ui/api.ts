@@ -5,7 +5,7 @@ export type Song = {
   candidates:{id:string;name:string;path:string;url:string}[]
 }
 export type Report = { id:number; name:string; created:number; demo:boolean; fileCount:number; rows:Song[] }
-export type ScanForm = { source:'youtube'|'text'; library:'drive'|'local'; name:string; link:string; folder:string; text:string }
+export type ScanForm = { source:'public'|'youtube'|'text'; library:'drive'|'local'|'names'; name:string; link:string; folder:string; filenames:string; text:string }
 export type Info = {connected:boolean; drive:boolean; dark:boolean; history:{id:number; name:string; total:number; missing:number; created:number}[]; form:Partial<ScanForm>}
 export type Listing = {title:string;url:string;size:string;date:string;seeders:string}
 export const labels:Record<Status,string> = {missing:'Missing', found:'Found', review:'Review', duplicate:'Duplicates', unavailable:'Unavailable'}

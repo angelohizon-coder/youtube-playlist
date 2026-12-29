@@ -52,6 +52,48 @@ class LibraryTests(Workspace):
             with self.subTest(length=len(text)), self.assertRaises(ValueError):
                 library.parse_list(text)
 
+    def test_offline_names_never_access_files_google_or_network(self):
+        self.lib.set("auth", b"unused")
+        self.lib.set("drive", True)
+        form = dict(self.form, library="names", filenames='\ufeff"Drive/My Music/North - Harbor.flac"\nOther.ogg')
+        with patch.object(self.lib, "token", side_effect=AssertionError), \
+                patch.object(library.public_playlist, "playlist", side_effect=AssertionError), \
+                patch.object(library, "local_files", side_effect=AssertionError), \
+                patch.object(library.google_api, "drive_files", side_effect=AssertionError):
+            report = self.lib.scan(form)
+            self.assertEqual([r["status"] for r in report["rows"]], ["found", "missing"])
+            self.assertEqual(report["fileCount"], 2)
+            self.assertEqual(report["rows"][0]["candidates"][0]["path"], "Drive/My Music/North - Harbor.flac")
+            saved = self.lib.info()["form"]
+            self.assertEqual(saved["folder"], "")
+            self.assertEqual(self.lib.scan(saved)["rows"], report["rows"])
+            for bad in ("", "file.flac\nPending", "https://example.org/track.mp3", "Playlist\nOther.mp3"):
+                with self.subTest(bad=bad), self.assertRaises(ValueError):
+                    self.lib.scan(dict(form, filenames=bad))
+            self.assertEqual(len(self.lib.info()["history"]), 2)
+
+    def test_public_links_need_no_account_and_do_not_save_incomplete_scans(self):
+        (self.music / "North - Harbor.flac").touch()
+        form = dict(self.form, source="public", name="", link=(
+            "https://music.youtube.com/playlist?list=PLA&si=ignore "
+            "https://www.youtube.com/watch?v=abcdef12345&list=PLA "
+            "https://youtube.com/playlist?list=PLB"))
+        with patch.object(self.lib, "token", side_effect=AssertionError), \
+                patch.object(library.google_api, "playlist", side_effect=AssertionError), \
+                patch.object(library.public_playlist, "playlist") as read:
+            harbor, meadow = library.parse_list("North - Harbor\nNorth - Meadow")
+            read.side_effect = [[harbor], [meadow]]
+            result = self.lib.scan(form)
+            self.assertEqual(read.call_args_list, [call("PLA"), call("PLB")])
+            self.assertEqual([r["status"] for r in result["rows"]], ["found", "missing"])
+            self.assertEqual(self.lib.info()["form"]["text"], "")
+            read.side_effect = [[harbor], ValueError("Use Paste list")]
+            with self.assertRaisesRegex(ValueError, "Paste list"):
+                self.lib.scan(form)
+            with self.assertRaisesRegex(ValueError, "YouTube link"):
+                self.lib.scan(dict(form, source="text", text=form["link"]))
+            self.assertEqual(len(self.lib.info()["history"]), 1)
+
     def test_recursive_inventory_ignores_non_media_and_directory_junctions(self):
         album = self.music / "Album"
         album.mkdir()

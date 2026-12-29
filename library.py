@@ -14,6 +14,7 @@ from pathlib import Path
 
 import google_api
 import matcher
+import public_playlist
 import releases
 
 
@@ -58,6 +59,22 @@ def local_files(folder):
     return files
 
 
+def listed_files(raw):
+    """Use only pasted names. Never open paths from a list or follow links."""
+    files = {}
+    for number, line in enumerate(raw.lstrip('\ufeff').splitlines(), 1):
+        path = line.strip().strip('"').strip()
+        if not path:
+            continue
+        name = path.replace("\\", "/").rsplit("/", 1)[-1]
+        if (not name.lower().endswith(google_api._MEDIA) or '://' in path
+                or '\t' in path or len(path) > 4096 or len(files) >= 100000):
+            raise ValueError(f"Check filename on line {number}. Paste one media filename per line, "
+                             "including the extension, or choose a folder.")
+        files[path] = dict(id=digest("filename", path), path=path, name=name, url="")
+    return list(files.values())
+
+
 def parse_list(raw):
     """Accept plain titles, Artist - Title, tab-separated rows, and headered CSV."""
     raw = raw.lstrip('\ufeff').strip()
@@ -85,6 +102,8 @@ def parse_list(raw):
         for line in raw.splitlines():
             if not line.strip():
                 continue
+            if re.match(r"(?:https?://|(?:www\.|music\.)?youtube\.com/|youtu\.be/)", line.strip(), re.I):
+                raise ValueError("For a playlist URL, choose YouTube link. Paste list needs track names.")
             parts = re.split(r"\s*[\t]\s*|\s+[-–—]\s+", line.strip(), maxsplit=1)
             items.append((parts[0] if len(parts) == 2 else "", parts[-1]))
     if not items or len(items) > 10000 or any(not t or len(t) + len(a) > 512 for a, t in items):
@@ -206,26 +225,39 @@ class Library:
             name = "Sunday mixtape"
             form = {}
         else:
-            youtube, drive = form.get("source") == "youtube", form.get("library") == "drive"
-            folder = form.get("folder", "").strip()
+            source, location = form.get("source"), form.get("library")
+            if source not in ("public", "youtube", "text") or location not in ("local", "names", "drive"):
+                raise ValueError("Choose a playlist and a music library.")
+            linked, drive = source != "text", location == "drive"
+            folder = form.get("folder", "").strip() if location != "names" else ""
+            filenames = form.get("filenames", "") if location == "names" else ""
             if drive and not self.setting("drive"):
-                raise ValueError("Connect Google with Drive access or use a folder on this PC.")
-            urls = list(dict.fromkeys(form.get("link", "").split()))
-            if youtube and not 1 <= len(urls) <= 20:
+                raise ValueError("Choose your Google Drive folder in File Explorer or paste filenames.")
+            urls = list(dict.fromkeys(form.get("link", "").split())) if linked else []
+            if linked and not 1 <= len(urls) <= 20:
                 raise ValueError("Add 1–20 playlist links, separated by spaces or new lines.")
-            token = self.token() if youtube or drive else None
-            if youtube:
-                tracks = [item for url in urls for item in google_api.playlist(token, url)]
+            tracks = [] if linked else parse_list(form.get("text", ""))
+            if source == "public":
+                urls = list(dict.fromkeys(google_api._source_id(url) for url in urls))
+            # Only a deliberately selected account source may trigger a token refresh.
+            token = self.token() if source == "youtube" or drive else None
+            if drive:
+                files = google_api.drive_files(token, folder)
+            elif location == "names":
+                files = listed_files(filenames)
             else:
-                tracks = parse_list(form.get("text", ""))
-            files = google_api.drive_files(token, folder) if drive else local_files(folder)
+                files = local_files(folder)
             if not files:
-                raise ValueError("No supported media files found. Check your folder and try again. No tracks were marked missing.")
+                raise ValueError("No supported media files found. Check your folder or filename list and try again. No tracks were marked missing.")
+            for url in urls:
+                tracks.extend(public_playlist.playlist(url) if source == "public" else google_api.playlist(token, url))
+                if len(tracks) > 10000:
+                    raise ValueError("Scan up to 10,000 tracks at a time. Choose fewer playlists.")
             name = form.get("name", "").strip()[:120] or (
-                ("YouTube playlist" if len(urls) == 1 else f"{len(urls)} playlists") if youtube else "Imported tracks")
-            form = dict(name=name, source="youtube" if youtube else "text",
-                        library="drive" if drive else "local", folder=folder,
-                        text="" if youtube else form.get("text", ""), link=" ".join(urls) if youtube else "")
+                ("YouTube playlist" if len(urls) == 1 else f"{len(urls)} playlists") if linked else "Imported tracks")
+            form = dict(name=name, source=source, library=location, folder=folder, filenames=filenames,
+                        text="" if linked else form.get("text", ""),
+                        link=form.get("link", "").strip() if linked else "")
         matches = matcher.match_tracks(tracks, files)
         rows = []
         for track, match in zip(tracks, matches, strict=True):

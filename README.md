@@ -1,6 +1,6 @@
 # Needle
 
-A Windows x64 playlist checker that compares YouTube and YouTube Music playlists against filenames in Google Drive or a folder on your PC. Scans run on the PC and never modify your media.
+Needle is a free Windows x64 playlist checker. Compare YouTube or YouTube Music tracks with your music filenames on this PC. The default scan works offline without a Google account, API key, Google Cloud project or payment card. Needle never modifies your media.
 
 ## Open the app
 
@@ -8,21 +8,23 @@ Double-click **dist/Needle/Needle.exe**. For another PC, extract **dist/Needle-W
 
 Choose **Try a sample** to see a fictional library. Sample scans do not enter history. **Quit Needle** stops the local server. If you close the browser, the server exits after about three minutes without a heartbeat once any active task finishes.
 
-## Run a scan without an account
+## Scan for free without connecting Google
 
-1. Choose **Paste list**. Paste one track per line, preferably in the form `Artist - Title`. You can also import a UTF-8 TXT, CSV or TSV. A CSV needs a header such as `Artist,Title`.
-2. Choose **This PC** and **Browse folders**. You can select a [Google Drive for desktop](https://support.google.com/drive/answer/10838124?hl=en) folder visible in File Explorer. Wait for it to finish syncing.
-3. Select **Scan library**. Subfolders are included. Local network paths, junctions and linked directories are excluded. Select a drive-letter path. The scanner stops if it cannot read a directory or finds no recognized media.
+1. In YouTube or YouTube Music, select the playlist rows you want and copy them. In **Paste list**, press Ctrl+V. Check the extracted titles before scanning. If your browser copies only the visible rows, paste in batches. Keep one track per line, preferably `Artist - Title`. You can also type titles or import a UTF-8 TXT, CSV or TSV file. A CSV needs a header such as `Artist,Title`.
+2. Choose **This PC** and **Browse folders**. Select a local folder or your existing [Google Drive for desktop](https://support.google.com/a/users/answer/13022292?hl=en) folder in File Explorer. Let Drive finish syncing. If you have no local folder, choose **Paste filenames** and provide one filename or path per line, including the extension. Needle only compares the names you provide and never opens pasted paths.
+3. Select **Scan library**. Folder scans include subfolders. Network paths, junctions and linked directories are excluded. Select a drive-letter path. The scanner stops if it cannot read a directory or finds no recognized media.
 
-## Connect Google
+**YouTube link** can also try up to 20 public or unlisted playlists separated by spaces or new lines. This sends playlist IDs to YouTube to read public page metadata, without an API key, sign-in or cookies. It does not download audio or video. YouTube may block requests, hide items or change the page format. If a page cannot be read completely, use **Paste list**. For private playlists, copy rows from the browser where you can already see them. You can keep your playlists and Drive folders private.
 
-One Google account can be linked at a time. If Drive uses a different account, you can sign in to YouTube here and select the other account’s Drive for desktop folder under **This PC**.
+## Optional direct Google API access
+
+Skip this section for the free workflow above. If a page requests payment details, close it. The following steps are only for people who want to use their own API project for direct access to their Google account.
 
 1. Use [Google Personal Mode](https://console.cloud.google.com/auth/overview/personal) with the account you intend to connect. Choose **Desktop app** and download the OAuth credentials JSON when offered. Personal mode is permanently limited to its creator. See [Google's setup guide](https://support.google.com/cloud/answer/15544987?hl=en).
 2. In the same project enable [YouTube Data API v3](https://console.cloud.google.com/apis/library/youtube.googleapis.com) and, if needed, [Google Drive API](https://console.cloud.google.com/apis/library/drive.googleapis.com).
-3. In Needle select **Connect Google**, choose the JSON and complete sign-in in your default browser within three minutes. Keep the original JSON private and outside the app folder. You can uncheck Drive access if using **This PC**.
-4. Choose a playlist or paste up to 20 YouTube or YouTube Music links separated by spaces or new lines. Each link must have a list ID. The [YouTube API](https://developers.google.com/youtube/data/reference/rest/v3/playlistItems/list) may omit or reject some generated mixes and special playlists. Use **Paste list** for those.
-5. Enter a Drive folder URL or leave the field empty to scan My Drive. Drive subfolders are included. Trash and shortcuts are skipped. Click **Scan library**. Use **Back to scanner** to adjust inputs or scan again.
+3. In Needle select **Settings → Optional Google API access → Connect Google**, choose the JSON and complete sign-in in your default browser within three minutes. Keep the original JSON private and outside the app folder. You can uncheck Drive access if using **This PC**.
+4. Select **My account** and choose a playlist or paste up to 20 YouTube or YouTube Music links separated by spaces or new lines. Each link must have a list ID. The [YouTube API](https://developers.google.com/youtube/data/reference/rest/v3/playlistItems/list) may omit or reject some generated mixes and special playlists. Use **Paste list** for those.
+5. For a directly connected Drive account, select **Drive API**. Enter a Drive folder URL or leave the field empty to scan My Drive. Drive subfolders are included. Trash and shortcuts are skipped. Click **Scan library**. Use **Back to scanner** to adjust inputs or scan again.
 
 If setup fails, check that you downloaded the Desktop app JSON, selected the project where the APIs were enabled and signed in with the same Google account. A managed device or network may restrict external requests. The local comparison and CSV export can work offline.
 

@@ -1,13 +1,14 @@
-import {useEffect, useRef, useState, type ReactNode} from 'react'
+import {useEffect, useRef, useState, type ClipboardEvent, type ReactNode} from 'react'
 import {createRoot} from 'react-dom/client'
 import {ArrowRight,ArrowLeftRight,ArrowUpRight,AudioLines,ChevronRight,Check,Computer,Disc3,FileUp,FolderOpen,History,Link2,ListMusic,LoaderCircle,LockKeyhole,Moon,Play,Power,Settings2,Sun,TriangleAlert,X} from 'lucide-react'
 import {external,request,type Report,type Info,type Song,type ScanForm} from './api'
 import {RecordArt,ServiceIcon} from './art'
+import {copiedPlaylist} from './playlistPaste'
 import {Results,TrackDetails} from './results'
 import './style.css'
 
 type Dialog = 'connect'|'settings'|'list'|'song'|'quit'|null
-const initial:ScanForm={source:'youtube',library:'drive',link:'',text:'',folder:'',name:''}
+const initial:ScanForm={source:'text',library:'local',link:'',text:'',folder:'',filenames:'',name:''}
 const start:Info={connected:false,drive:false,dark:false,history:[],form:{}}
 const fmt=(time:number)=>new Date(time*1000).toLocaleString(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})
 
@@ -39,10 +40,17 @@ function App(){
  const [ready,setReady]=useState(false)
  const [reportPage,setReportPage]=useState(0)
  const upload=useRef<HTMLInputElement>(null)
+ const namesFile=useRef<HTMLInputElement>(null)
  const creds=useRef<HTMLInputElement>(null)
  useEffect(()=>{
     if(done)return
-    request<Info>('state').then(i=>{setInfo(i);setForm({...initial,...i.form});setDark(i.dark);setReady(true)}).catch(e=>setError(e.message))
+    request<Info>('state').then(i=>{
+      // Never start a session with a saved Google API mode preselected.
+      const saved={...initial,...i.form}
+      if(saved.source==='youtube'){saved.source='text';saved.name=''}
+      if(saved.library==='drive'){saved.library='local';saved.folder=''}
+      setInfo(i);setForm(saved);setDark(i.dark);setReady(true)
+    }).catch(e=>setError(e.message))
     const timer=setInterval(()=>{if(!done)request('ping').catch(()=>setError('The app has stopped. Launch Needle again.'))},25000)
     return ()=>clearInterval(timer)
  },[done])
@@ -58,26 +66,40 @@ function App(){
    setBusy(label);setError('')
    try{await fn()}catch(e){setError((e as Error).message)}finally{setBusy('')}
  }
- const googleMissing=(form.source==='youtube'&&!info.connected)||(form.library==='drive'&&!info.drive)
+ const usesAccount=form.source==='youtube'||form.library==='drive'
  const scan=(demo=false)=>run(demo?'Preparing sample…':'Comparing tracks and filenames…',async()=>{
-   if(!demo&&googleMissing){show('connect');return}
-   const result=await request<Report>('scan',demo?{demo}:form)
+   const result=await request<Report>('scan',demo?{demo}:{
+     ...form,text:form.source==='text'?form.text:'',link:form.source==='text'?'':form.link,
+     filenames:form.library==='names'?form.filenames:'',folder:form.library==='names'?'':form.folder
+   })
    setReport(result);setReportPage(p=>p+1)
    if(!demo)setInfo(await request('state'))
    window.scrollTo(0,0)
  })
  const chooseList=()=>run('Reading playlists…',async()=>{
-   if(!info.connected){show('connect');return}
    setOptions(await request('playlists'))
    show('list')
  })
- async function read(input:HTMLInputElement,credentials=false){
+ function pasteTracks(event:ClipboardEvent<HTMLTextAreaElement>){
+   const tracks=copiedPlaylist(event.clipboardData.getData('text/html'))
+   if(!tracks.length)return
+   event.preventDefault()
+   const input=event.currentTarget
+   const before=input.value.slice(0,input.selectionStart)
+   const after=input.value.slice(input.selectionEnd)
+   const insert=(before&&!before.endsWith('\n')?'\n':'')+tracks.join('\n')+(after&&!after.startsWith('\n')?'\n':'')
+   update({text:before+insert+after,name:''})
+   const pos=before.length+insert.length
+   requestAnimationFrame(()=>input.setSelectionRange(pos,pos))
+ }
+ async function read(input:HTMLInputElement,kind:'tracks'|'names'|'config'='tracks'){
    const file=input.files?.[0];input.value=''
    if(!file)return
    await run('Reading file…',async()=>{
-    if(file.size>(credentials?64000:3000000))throw new Error('That file is too large. Select a smaller file.')
+    if(file.size>(kind==='config'?64000:3000000))throw new Error('That file is too large. Select a smaller file.')
     const text=await file.text()
-    if(credentials)setConfig(text)
+    if(kind==='config')setConfig(text)
+    else if(kind==='names')update({filenames:text})
     else update({text,name:file.name.replace(/\.[^.]+$/,'')})
    })
  }
@@ -93,8 +115,7 @@ function App(){
   <header><div className="wrap row between">
     <button className="brand" aria-label="Needle home" onClick={()=>{setReport(null);setError('')}}><img src="/needle.svg" alt=""/>Needle</button>
     <div className="row tools">
-     <button className="outline account" disabled={!!busy||!ready} onClick={()=>show('connect')}>
-      {info.connected?<Check/>:<span className="google" aria-hidden="true">G</span>}{info.connected?'Connected':'Connect Google'}</button>
+     <span className="account hint row">{usesAccount?<><Check/>Google connected</>:<><LockKeyhole/>No sign-in needed</>}</span>
      <button className="icon" title={dark?'Light mode':'Dark mode'} aria-label={dark?'Light mode':'Dark mode'} disabled={!ready||!!busy}
       onClick={()=>{setDark(!dark);request('theme',{dark:!dark}).catch(e=>setError(e.message))}}>{dark?<Sun/>:<Moon/>}</button>
      <button className="icon" title="Settings" aria-label="Settings" disabled={!!busy} onClick={()=>show('settings')}><Settings2/></button>
@@ -105,7 +126,7 @@ function App(){
     <div>
      <div className="eyebrow"><AudioLines size={18}/> Playlist checker</div>
      <h1>Find missing tracks<span className="period">.</span></h1>
-     <p>Compare a YouTube or YouTube Music playlist with your music library.</p>
+     <p>Check YouTube and YouTube Music playlists against your files for free.</p>
     </div>
     <RecordArt/>
    </section>
@@ -114,16 +135,19 @@ function App(){
      <div className="source">
       <h2><span className="step">01</span> Playlist</h2>
       <div className="toggle" role="group" aria-label="Playlist source">
-       <button aria-pressed={form.source==='youtube'} onClick={()=>update({source:'youtube',name:''})}><ServiceIcon/>YouTube</button>
        <button aria-pressed={form.source==='text'} onClick={()=>update({source:'text',name:''})}><ListMusic/>Paste list</button>
+       <button aria-pressed={form.source==='public'} onClick={()=>update({source:'public',name:''})}><ServiceIcon/>YouTube link</button>
+       {info.connected&&<button aria-pressed={form.source==='youtube'} onClick={()=>update({source:'youtube',name:''})}>My account</button>}
       </div>
-      {form.source==='youtube'?<>
+      {form.source!=='text'?<>
        <label htmlFor="url">Playlist link</label>
        <div className="field"><Link2/><textarea rows={1} id="url" value={form.link} placeholder="Paste one or more playlist links" onChange={e=>update({link:e.target.value,name:''})}/></div>
-       <button className="text" onClick={chooseList} disabled={!!busy}><ListMusic/>Choose from my playlists<ChevronRight/></button>
+       {form.source==='youtube'?<button className="text" onClick={chooseList} disabled={!!busy}><ListMusic/>Choose from my playlists<ChevronRight/></button>:
+        <p className="hint">Public or unlisted links only. For private playlists, copy the track rows and use Paste list.</p>}
       </>:<>
        <label htmlFor="titles">One track per line</label>
-       <textarea id="titles" placeholder={'Artist - Title\nArtist - Another title'} value={form.text} onChange={e=>update({text:e.target.value,name:''})}/>
+       <textarea id="titles" placeholder={'Artist - Title\nArtist - Another title'} value={form.text} onPaste={pasteTracks} onChange={e=>update({text:e.target.value,name:''})}/>
+       <p className="hint">{form.text.trim()?form.text.split('\n').filter(s=>s.trim()).length.toLocaleString()+' nonempty lines. Check that all tracks are included.':'Copy the track rows from YouTube or YouTube Music, then paste here. You can also type titles.'}</p>
        <input ref={upload} hidden type="file" accept=".csv,.tsv,.txt" onChange={e=>read(e.currentTarget)}/>
        <button className="text" onClick={()=>upload.current?.click()}><FileUp/>Import TXT, CSV or TSV</button>
       </>}
@@ -132,20 +156,30 @@ function App(){
      <div className="source">
       <h2><span className="step">02</span> Music library</h2>
       <div className="toggle" role="group" aria-label="Music location">
-       <button aria-pressed={form.library==='drive'} onClick={()=>{if(form.library!=='drive')update({library:'drive',folder:''})}}><ServiceIcon drive/>Google Drive</button>
-       <button aria-pressed={form.library==='local'} onClick={()=>{if(form.library!=='local')update({library:'local',folder:''})}}><Computer/>This PC</button>
+       <button aria-pressed={form.library==='local'} onClick={()=>update({library:'local',folder:form.library==='drive'?'':form.folder})}><Computer/>This PC</button>
+       <button aria-pressed={form.library==='names'} onClick={()=>update({library:'names',folder:form.library==='drive'?'':form.folder})}><ListMusic/>Paste filenames</button>
+       {info.drive&&<button aria-pressed={form.library==='drive'} onClick={()=>{if(form.library!=='drive')update({library:'drive',folder:''})}}><ServiceIcon drive/>Drive API</button>}
       </div>
+      {form.library==='names'?<>
+       <label htmlFor="filenames">One filename per line</label>
+       <textarea id="filenames" placeholder={'Artist - Title.flac\nArtist - Another title.mp3'} value={form.filenames} onChange={e=>update({filenames:e.target.value})}/>
+       <p className="hint">Include extensions like .mp3 or .flac. Needle compares only the names you provide.</p>
+       <input ref={namesFile} hidden type="file" accept=".txt" onChange={e=>read(e.currentTarget,'names')}/>
+       <button className="text" disabled={!!busy} onClick={()=>namesFile.current?.click()}><FileUp/>Import filename list</button>
+      </>:<>
       <label htmlFor="folder">{form.library==='drive'?<>Drive folder link <small>Optional</small></>:'Music folder path'}</label>
       <div className="field"><FolderOpen/><input id="folder" value={form.folder} placeholder={form.library==='drive'?'Leave blank to scan My Drive':'Choose a folder or paste its path'} onChange={e=>update({folder:e.target.value})}/></div>
-      {form.library==='drive'?<p className="hint">Includes subfolders. Skips trash and shortcuts.</p>:
+      {form.library==='drive'?<p className="hint">Includes subfolders. Skips trash and shortcuts.</p>:<>
+       <p className="hint">Choose a local folder or your Google Drive folder in File Explorer. Subfolders are included.</p>
        <button className="text" disabled={!!busy} onClick={()=>run('Choose a folder in Windows…',async()=>{
          const {folder}=await request<{folder:string}>('folder')
          if(folder)update({folder})
-       })}><FolderOpen/>Browse folders</button>}
+       })}><FolderOpen/>Browse folders</button></>}
+      </>}
      </div>
     </div>
     <div className="actions row between">
-     <span className="hint row"><LockKeyhole/>Read-only scan</span>
+     <span className="hint row"><LockKeyhole/>{usesAccount?'Read-only Google access':form.source==='public'?'Only playlist IDs go to YouTube':'Offline scan on this PC'}</span>
      <div className="row controls">
       <button className="plain" onClick={()=>scan(true)} disabled={!!busy||!ready}><Play/>Try a sample</button>
       <button className="primary" disabled={!!busy||!ready} onClick={()=>scan()}>{busy&&!dialog?'Working…':'Scan library'}<ArrowRight/></button>
@@ -162,17 +196,17 @@ function App(){
        setReport(await request('report',{id:h.id}));setReportPage(p=>p+1);window.scrollTo(0,0)
      })}><ListMusic/><b>{h.name}</b><span>{h.total} tracks · {h.missing} missing</span><time>{fmt(h.created)}</time><ChevronRight/></button>)}
    </section>}
-   <footer className="row between"><span>Needle 1.0.0 · Stored on this PC</span><button className="text" disabled={!!busy} onClick={()=>show('quit')}><Power/>Quit Needle</button></footer>
+   <footer className="row between"><span>Needle 1.1.0 · Stored on this PC</span><button className="text" disabled={!!busy} onClick={()=>show('quit')}><Power/>Quit Needle</button></footer>
   </main>
   {dialog&&<Modal title={{connect:'Connect Google',settings:'Settings',list:'Your playlists',song:song?.status==='missing'?'Find releases':'Track details',quit:'Quit Needle?'}[dialog]} locked={!!busy} close={close}>
     {dialog==='connect'&&<>
-      <p>Use your own Google desktop credentials. Sign-in opens in your browser.</p>
+      <p>Optional for direct account access. If Google asks for payment details, close setup and use Paste list with This PC or Paste filenames.</p>
       <ol>
        <li>Open <a {...external} href="https://console.cloud.google.com/auth/overview/personal">Google Personal Mode <ArrowUpRight/></a> with the account you’ll use here. Create a <b>Desktop app</b> and download its JSON file.</li>
        <li>In the same project enable <a {...external} href="https://console.cloud.google.com/apis/library/youtube.googleapis.com">YouTube Data API v3</a> and, for cloud scans, <a {...external} href="https://console.cloud.google.com/apis/library/drive.googleapis.com">Google Drive API</a>.</li>
        <li>Choose the JSON file below. Your credentials stay on this PC, protected by Windows.</li>
       </ol>
-      <input hidden type="file" accept=".json" ref={creds} onChange={e=>read(e.currentTarget,true)}/>
+      <input hidden type="file" accept=".json" ref={creds} onChange={e=>read(e.currentTarget,'config')}/>
       <button className="outline" disabled={!!busy} onClick={()=>creds.current?.click()}><FileUp/>{config?'JSON selected · Change':info.connected?'Replace saved JSON':'Choose credentials JSON'}</button>
       <label className="check"><input type="checkbox" checked={drive} onChange={e=>setDrive(e.target.checked)}/>Also allow read-only Drive metadata</label>
       <p className="hint">{drive?'Google grants access to names and metadata across Drive, even when you scan one folder.':'Only read-only YouTube access will be requested. Use This PC to scan a synced folder.'}</p>
@@ -196,14 +230,17 @@ function App(){
       setInfo(await request('state'));close()
     })}/>}
     {dialog==='settings'&&<>
-     <h3>Google account</h3>
-     <p>{!info.connected?'No account connected.':info.drive?'YouTube and Drive metadata connected.':'YouTube connected.'}</p>
-     <div className="row controls"><button className="outline" onClick={()=>show('connect')}>{info.connected?'Reconnect':'Connect Google'}</button>
-     {info.connected&&<button className="plain" onClick={()=>clear(true)}>Disconnect</button>}</div>
+     <h3>Free scans</h3>
+     <p>Paste list works offline. YouTube link reads publicly available playlist details from YouTube. Neither requires a Google Cloud project, API key or payment card. Use a Google Drive folder already visible in File Explorer or paste filenames.</p>
      <h3>Saved on this PC</h3>
      <p>Needle keeps your 10 latest scans for up to 28 days. Confirmed choices carry over when the same files match. Clearing history also removes saved inputs and choices.</p>
      <button className="outline" onClick={()=>clear(false)}>Clear history</button>
      <h3>Search privacy</h3><p>Scanning sends nothing to Nyaa. When you search, only your search terms and audio category are included in the request. Results link to listing pages.</p>
+     <details className="optional"><summary>Optional Google API access{info.connected?' · Connected':''}</summary>
+      <p>{!info.connected?'Only for direct access to private playlists or Drive through a Google Cloud project.':info.drive?'YouTube and Drive metadata connected.':'YouTube connected.'}</p>
+      <div className="row controls"><button className="outline" onClick={()=>show('connect')}>{info.connected?'Reconnect':'Connect Google'}</button>
+      {info.connected&&<button className="plain" onClick={()=>clear(true)}>Disconnect</button>}</div>
+     </details>
     </>}
     {dialog==='quit'&&<><p>This stops the local app. Saved scans will be available the next time you open Needle.</p>
       <div className="modalBtns"><button className="outline" onClick={close}>Cancel</button><button className="primary" onClick={()=>run('Closing…',async()=>{
