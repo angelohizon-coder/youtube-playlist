@@ -1,0 +1,256 @@
+"""Offline integration checks using only synthetic filenames and loopback HTTP."""
+from contextlib import closing
+from http.client import HTTPConnection
+import json
+import os
+from pathlib import Path
+import shutil
+import threading
+import time
+import unittest
+from unittest.mock import call, patch
+from urllib.parse import parse_qs, urlsplit
+from uuid import uuid4
+
+import app
+import library
+
+
+class Workspace(unittest.TestCase):
+    def setUp(self):
+        # In managed Windows environments inheriting the parent directory's ACL
+        # works even when TemporaryDirectory's explicit private ACL does not.
+        base = Path(__file__).resolve().parents[1] / ".test-data"
+        self.home = base / ("library-" + uuid4().hex)
+        self.home.mkdir(parents=True)
+        self.addCleanup(self.remove_fixture, base)
+        self.music = self.home / "Music"
+        self.music.mkdir()
+        self.form = dict(source="text", library="local", folder=str(self.music),
+                         text="North - Harbor\nNorth - Meadow", name="Synthetic playlist")
+
+    def remove_fixture(self, base):
+        self.assertEqual(self.home.resolve().parent, base.resolve())
+        self.assertTrue(self.home.name.startswith("library-"))
+        shutil.rmtree(self.home)
+
+
+class LibraryTests(Workspace):
+    def setUp(self):
+        super().setUp()
+        self.lib = library.Library(self.home / "settings")
+
+    def test_plain_text_tab_and_csv_inputs(self):
+        for text in ("青空 — 星屑, Vol. 2\nNorth\tHarbor",
+                     '\ufeffArtist Name,Track Name\n青空,"星屑, Vol. 2"\nNorth,Harbor',
+                     "Song Title\tArtists\n星屑, Vol. 2\t青空\nHarbor\tNorth"):
+            with self.subTest(text=text):
+                rows = library.parse_list(text)
+                self.assertEqual([(t["artist"], t["title"]) for t in rows],
+                                 [("青空", "星屑, Vol. 2"), ("North", "Harbor")])
+        for text in ("  ", "Artist,Title\nNorth,", "x" * 513, "A\n" * 10001):
+            with self.subTest(length=len(text)), self.assertRaises(ValueError):
+                library.parse_list(text)
+
+    def test_recursive_inventory_ignores_non_media_and_directory_junctions(self):
+        album = self.music / "Album"
+        album.mkdir()
+        song = album / "North - Harbor.FLAC"
+        song.touch()
+        (album / "notes.txt").touch()
+        ignored = self.music / "Redirect"
+        ignored.mkdir()
+        (ignored / "Skip.mp3").touch()
+        with patch.object(library.os.path, "isjunction", side_effect=lambda p: Path(p) == ignored):
+            report = self.lib.scan(self.form)
+        self.assertEqual(report["fileCount"], 1)
+        found, missing = report["rows"]
+        self.assertEqual(found["status"], "found")
+        self.assertEqual(found["candidates"][0]["path"], str(song))
+        self.assertEqual(missing["status"], "missing")
+        self.assertEqual(parse_qs(urlsplit(missing["search"]).query)["q"], ["North Meadow"])
+        self.assertEqual(self.lib.info()["history"][0]["missing"], 1)
+        self.assertEqual(song.stat().st_size, 0)
+
+    def test_invalid_empty_and_unreadable_folders_do_not_create_false_misses(self):
+        notes = self.music / "notes.txt"
+        notes.touch()
+        for folder in ("", ".", "relative", str(notes), str(self.music / "absent"), str(self.music)):
+            with self.subTest(folder=folder), self.assertRaises(ValueError):
+                self.lib.scan(dict(self.form, folder=folder))
+
+        def fail_walk(root, onerror):
+            onerror(PermissionError("fixture"))
+
+        with patch.object(library.os, "walk", side_effect=fail_walk), self.assertRaises(ValueError):
+            self.lib.scan(self.form)
+        self.assertEqual(self.lib.info()["history"], [])
+
+    @unittest.skipUnless(os.name == "nt", "Windows path handling")
+    def test_network_and_device_paths_rejected_before_filesystem_access(self):
+        with patch.object(Path, "is_dir", return_value=False) as check:
+            for path in (r"\\example.invalid\music", "//example.invalid/music", r"\\?\C:\Music"):
+                with self.subTest(path=path), self.assertRaises(ValueError):
+                    library.local_files(path)
+            check.assert_not_called()
+
+    def test_confirm_then_rescan_and_undo_restores_all_original_candidates(self):
+        for suffix in ("mp3", "flac"):
+            (self.music / f"North - Harbor.{suffix}").touch()
+        first = self.lib.scan(self.form)
+        original = first["rows"][0]
+        self.assertEqual(original["status"], "duplicate")
+        chosen = original["candidates"][1]
+        picked = dict(key=original["key"], pick=chosen["id"])
+        self.lib.report(first["id"], picked)
+        reopened = library.Library(self.home / "settings")
+        again = reopened.scan(reopened.info()["form"])
+        row = again["rows"][0]
+        self.assertTrue(row["manual"])
+        self.assertEqual(row["status"], "found")
+        self.assertEqual(row["candidates"], [chosen])
+        reset = reopened.report(again["id"], dict(key=original["key"], pick="reset"))
+        self.assertEqual(reset["rows"][0], original)
+        self.assertEqual(reopened.report(first["id"])["rows"][0], original)
+
+    def test_reject_and_rescan_invalidates_choices_when_candidates_change(self):
+        (self.music / "Harbor.mp3").touch()
+        first = self.lib.scan(self.form)
+        row = first["rows"][0]
+        self.assertEqual(row["status"], "review")
+        for key, pick in [("unknown", "missing"), (row["key"], "not-a-candidate")]:
+            with self.assertRaises(ValueError):
+                self.lib.report(first["id"], dict(key=key, pick=pick))
+        self.lib.report(first["id"], dict(key=row["key"], pick="missing"))
+        self.assertEqual(self.lib.info()["history"][0]["missing"], 2)
+        self.assertEqual(self.lib.scan(self.form)["rows"][0]["status"], "missing")
+        (self.music / "North - Harbor.flac").touch()
+        changed = self.lib.scan(self.form)["rows"][0]
+        self.assertEqual(changed["status"], "found")
+        self.assertFalse(changed.get("manual"))
+
+    def test_demo_does_not_persist_and_history_expires(self):
+        self.assertTrue(self.lib.scan({}, demo=True)["demo"])
+        self.assertEqual(self.lib.info()["history"], [])
+        (self.music / "Harbor.mp3").touch()
+        ids = [self.lib.scan(self.form)["id"] for _ in range(11)]
+        self.assertEqual([r["id"] for r in self.lib.info()["history"]], ids[:0:-1])
+        with self.assertRaises(ValueError):
+            self.lib.report(ids[0])
+        with patch.object(library.time, "time", return_value=time.time() + 29 * 86400):
+            self.assertEqual(self.lib.info()["history"], [])
+            self.assertEqual(self.lib.info()["form"], {})
+
+    def test_manual_changes_update_all_recent_counts(self):
+        (self.music / "Harbor.mp3").touch()
+        first, second = self.lib.scan(self.form), self.lib.scan(self.form)
+        key = first["rows"][0]["key"]
+        for pick, expected in (("missing",2), ("reset",1)):
+            self.lib.report(second["id"], dict(key=key, pick=pick))
+            self.assertEqual([r['missing'] for r in self.lib.info()['history']], [expected]*2)
+
+    @patch.object(library.google_api, "drive_files")
+    @patch.object(library.google_api, "playlist")
+    def test_mixed_google_playlists_and_incomplete_drive_inventory(self, playlist, drive):
+        form = dict(source="youtube", library="drive", link="PL1 PL2\nPL1", folder="F")
+        with self.assertRaises(ValueError):
+            self.lib.scan(form)
+        self.lib.set("drive", True)
+        playlist.side_effect = lambda _, url: library.parse_list("North - " + url)
+        drive.return_value = [dict(id="abc", name="North - PL1.mp3", path="Music/North - PL1.mp3")]
+        with patch.object(self.lib, "token", return_value="test"):
+            result = self.lib.scan(form)
+            self.assertEqual([r["status"] for r in result["rows"]], ["found", "missing"])
+            self.assertEqual(playlist.call_args_list, [call("test", "PL1"), call("test", "PL2")])
+            drive.assert_called_once_with("test", "F")
+            drive.side_effect = ValueError("incomplete")
+            with self.assertRaisesRegex(ValueError, "incomplete"):
+                self.lib.scan(form)
+        self.assertEqual(len(self.lib.info()["history"]), 1)
+
+    @unittest.skipUnless(os.name == "nt", "Windows data protection API")
+    def test_sign_in_is_protected_and_disconnect_forgets_it(self):
+        config = {"client_id": "123-test.apps.googleusercontent.com", "client_secret": "fake-secret"}
+        with patch.object(library.google_api, "authorize", return_value="fake-refresh"):
+            result = self.lib.connect(json.dumps({"installed": config}), True)
+        self.assertTrue(result["connected"] and result["drive"])
+        self.assertNotIn(b"fake-refresh", self.lib.path.read_bytes())
+        self.assertNotIn(b"fake-secret", self.lib.path.read_bytes())
+        self.assertEqual(self.lib.auth(), {"client": config, "refresh": "fake-refresh"})
+        self.assertTrue(self.lib.clear(False)["connected"])
+        self.assertFalse(self.lib.clear(True)["connected"])
+        with self.assertRaises(ValueError):
+            self.lib.auth()
+
+
+class LocalAPITests(Workspace):
+    def setUp(self):
+        super().setUp()
+        self.web = self.home / "web"
+        self.web.mkdir()
+        (self.web / "index.html").write_text("Fixture", encoding="utf-8")
+        self.enterContext(patch.object(app, "WEB", self.web))
+        self.server = self.enterContext(app.AppServer(self.home / "api"))
+        worker = threading.Thread(target=self.server.serve_forever, args=(0.02,), daemon=True)
+        worker.start()
+        self.addCleanup(worker.join, 2)
+        self.addCleanup(self.server.shutdown)
+
+    def request(self, path, body=None, method="POST", **headers):
+        defaults = {"Origin": self.server.origin, "X-Needle": self.server.secret,
+                    "Content-Type": "application/json"}
+        payload = json.dumps({} if body is None else body).encode() if method == "POST" else None
+        with closing(HTTPConnection("127.0.0.1", self.server.server_port, timeout=3)) as conn:
+            conn.request(method, path, payload, defaults | headers)
+            response = conn.getresponse()
+            data = response.read()
+            return response.status, json.loads(data) if method == "POST" else data
+
+    def test_dashboard_and_session_boundaries(self):
+        (self.home / "sibling.js").write_text("Private fixture", encoding="utf-8")
+        self.assertEqual(self.request("/", method="GET"), (200, b"Fixture"))
+        self.assertEqual(self.request("/../sibling.js", method="GET")[0], 404)
+        for headers in ({"Origin": "https://example.invalid"}, {"Host": "example.invalid"},
+                        {"X-Needle": ""}, {"Content-Type": "text/plain"}):
+            with self.subTest(headers=headers):
+                self.assertEqual(self.request("/api/state", **headers)[0], 403)
+
+    def test_api_rejects_invalid_requests_and_busy_scan(self):
+        for route, data in [("scan", []), ("scan", {}), ("report", {}), ("report", {"id": 99}), ("unknown", {})]:
+            with self.subTest(route=route):
+                self.assertEqual(self.request("/api/" + route, data)[0], 400)
+        with self.server.busy:
+            self.assertEqual(self.request("/api/state")[0], 409)
+            self.assertEqual(self.request("/api/ping"), (200, {}))
+        self.assertEqual(self.request("/api/state")[0], 200)
+
+    def test_api_scan_and_open_saved_report_without_external_calls(self):
+        (self.music / "North - Harbor.flac").touch()
+        with patch.object(app.releases, "lookup", return_value=[]) as lookup:
+            code, result = self.request("/api/scan", self.form)
+            self.assertEqual(code, 200)
+            self.assertEqual(self.request("/api/report", {"id": result["id"]}), (200, result))
+            lookup.assert_not_called()
+            self.assertEqual(self.request("/api/lookup", {"query": "Meadow", "quality": "any"}),
+                             (200, []))
+            lookup.assert_called_once_with("Meadow", "any")
+
+    def test_cli_uses_isolated_database_and_does_not_open_browser_in_test_mode(self):
+        port = self.home / "port.txt"
+
+        def stop(server):
+            server.stopping = True
+            self.assertEqual(port.read_text(encoding="utf-8"), server.origin + "/#" + server.secret)
+            self.assertEqual(server.lib.path.parent, self.home / "test-library")
+
+        with patch("sys.argv", ["Needle", "--test-port-file", str(port)]), \
+                patch.object(app.webbrowser, "open") as launch, \
+                patch.object(app.AppServer, "handle_request", stop):
+            app.main()
+            launch.assert_not_called()
+            with self.assertRaises(FileExistsError):
+                app.main()
+
+
+if __name__ == "__main__":
+    unittest.main()

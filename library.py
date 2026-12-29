@@ -1,0 +1,293 @@
+"""Local file inventories, protected settings and scan reports for Needle."""
+import csv
+import ctypes
+import hashlib
+import io
+import json
+import os
+import re
+import sqlite3
+import time
+from contextlib import closing
+from ctypes import wintypes
+from pathlib import Path
+
+import google_api
+import matcher
+import releases
+
+
+class _Blob(ctypes.Structure):
+    _fields_ = [('size', wintypes.DWORD), ('data', ctypes.c_void_p)]
+
+
+def protect(data: bytes, decrypt=False) -> bytes:
+    """Windows DPAPI, scoped to the signed-in Windows user."""
+    buf = ctypes.create_string_buffer(data)
+    src = _Blob(len(data), ctypes.addressof(buf))
+    out = _Blob()
+    crypto = ctypes.WinDLL("crypt32", use_last_error=True)
+    method = crypto.CryptUnprotectData if decrypt else crypto.CryptProtectData
+    if not method(ctypes.byref(src), None, None, None, None, 1, ctypes.byref(out)):
+        raise ValueError("Windows could not access the saved sign-in. Disconnect and connect again.")
+    try:
+        return ctypes.string_at(out.data, out.size)
+    finally:
+        ctypes.windll.kernel32.LocalFree(ctypes.c_void_p(out.data))
+
+
+def digest(*parts):
+    return hashlib.sha256(json.dumps(parts, sort_keys=True).encode()).hexdigest()
+
+
+def local_files(folder):
+    root = Path(folder)
+    if not root.is_absolute() or root.drive.startswith("\\\\") or not root.is_dir():
+        raise ValueError("Choose a local music folder available on this PC.")
+    files = []
+
+    def on_error(error):
+        raise ValueError("A folder could not be read. Check access or choose a smaller folder.")
+
+    for base, dirs, names in os.walk(root, onerror=on_error):
+        dirs[:] = [d for d in dirs if not os.path.isjunction(os.path.join(base, d))]
+        for name in sorted(names):
+            if name.lower().endswith(google_api._MEDIA):
+                path = str(Path(base) / name)
+                files.append(dict(id=digest(path.casefold()), name=name, path=path, url=""))
+    return files
+
+
+def parse_list(raw):
+    """Accept plain titles, Artist - Title, tab-separated rows, and headered CSV."""
+    raw = raw.lstrip('\ufeff').strip()
+    if not raw:
+        raise ValueError("Paste at least one song or choose a playlist file.")
+    first = raw.splitlines()[0]
+    delim = '\t' if '\t' in first else ','
+    aliases = {'track': 'title', 'song': 'title', 'track name': 'title', 'song title': 'title',
+               'artist name': 'artist', 'artists': 'artist', 'video title': 'title'}
+    fields = [x.strip().lower() for x in next(csv.reader([first], delimiter=delim))]
+    fields = [aliases.get(x, x) for x in fields]
+    items = []
+    if 'title' in fields and len(fields) > 1:
+        reader = csv.reader(io.StringIO(raw), delimiter=delim)
+        next(reader)
+        for row in reader:
+            if not any(x.strip() for x in row):
+                continue
+            values = dict(zip(fields, row))
+            title = values.get('title', '').strip()
+            if not title:
+                raise ValueError(f"Missing a title on row {reader.line_num}. Check the CSV columns.")
+            items.append((values.get('artist', '').strip(), title))
+    else:
+        for line in raw.splitlines():
+            if not line.strip():
+                continue
+            parts = re.split(r"\s*[\t]\s*|\s+[-–—]\s+", line.strip(), maxsplit=1)
+            items.append((parts[0] if len(parts) == 2 else "", parts[-1]))
+    if not items or len(items) > 10000 or any(not t or len(t) + len(a) > 512 for a, t in items):
+        raise ValueError("Use 1–10,000 tracks with up to 512 characters per row.")
+    return [dict(artist=a, title=t, channel="", videoId="", unavailable=False) for a, t in items]
+
+
+def query_for(track):
+    title = re.sub(r"\s*[(\[]?(?:official\s+(?:music\s+)?(?:video|audio|mv)|lyrics?(?: video)?|mv)[)\]]?\s*$",
+                   "", track['title'], flags=re.I).strip() or track['title']
+    artist = track['artist'].strip()
+    if artist and artist.casefold() not in title.casefold():
+        title = artist + ' ' + title
+    return title[:512]
+
+
+def sample():
+    tracks = parse_list("""Rina Vale - Peach Signal
+Kiri Club - Slow Parade
+Sunday Figures - Silhouette
+Rina Vale - Coastline
+Linden Lake - Out of Frame
+Niko Ferry - Bell Street
+Yuzu Moon - Paper Cities
+Yuzu Moon - Sunroom (Live)
+Paris Blue - Old Radio
+Onda - Northbound
+Deleted video""")
+    tracks[-1]['unavailable'] = True
+    names = ['Rina Vale - Peach Signal.flac', 'Sunday Figures - Silhouette.mp3',
+             'Niko Ferry - Bell Street.m4a', 'Paris Blue - Old Radio.mp3',
+             'Silhouette - Sunday Figures.wav', 'Linden Lake - Out of Frame.flac',
+             'Yuzu Moon - Sunroom.mp3', 'Coastline.mp3']
+    return tracks, [dict(id=digest(n), path="Sample library/" + n, name=n, url="") for n in names]
+
+
+class Library:
+    def __init__(self, home):
+        home.mkdir(exist_ok=True, parents=True)
+        self.path = home / "library.sqlite"
+        with closing(self.db()) as db:
+            db.executescript("""
+            CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value BLOB);
+            CREATE TABLE IF NOT EXISTS reports (id INTEGER PRIMARY KEY AUTOINCREMENT,
+                created INTEGER, name TEXT, summary TEXT, payload TEXT);
+            CREATE TABLE IF NOT EXISTS decisions (key TEXT PRIMARY KEY, pick TEXT);
+            """)
+        self.prune()
+
+    def db(self):
+        db = sqlite3.connect(self.path, timeout=10, isolation_level=None)
+        db.execute("PRAGMA secure_delete=ON")
+        return db
+
+    def prune(self):
+        with closing(self.db()) as db:
+            cutoff = int(time.time()) - 28*86400
+            db.execute("""DELETE FROM reports WHERE created < ? OR id NOT IN
+                        (SELECT id FROM reports ORDER BY id DESC LIMIT 10)""",
+                       (cutoff,))
+            db.execute("DELETE FROM settings WHERE key='form' AND NOT EXISTS(SELECT 1 FROM reports)")
+
+    def setting(self, key, fallback=None):
+        with closing(self.db()) as db:
+            row = db.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
+        return row[0] if row else fallback
+
+    def set(self, key, value):
+        with closing(self.db()) as db:
+            db.execute("INSERT OR REPLACE INTO settings VALUES (?,?)", (key, value))
+
+    def info(self):
+        self.prune()
+        with closing(self.db()) as db:
+            history = [dict(id=i, created=t, name=n, **json.loads(s)) for i,t,n,s in db.execute(
+                "SELECT id,created,name,summary FROM reports ORDER BY id DESC")]
+        return dict(connected=bool(self.setting("auth")), drive=bool(self.setting("drive")), dark=bool(self.setting("dark")),
+                    history=history, form=json.loads(self.setting("form", "{}")))
+
+    def connect(self, raw, drive):
+        config = google_api.parse_credentials(raw) if raw else self.auth()['client']
+        token = google_api.authorize(config, drive)
+        sealed = protect(json.dumps(dict(client=config, refresh=token)).encode())
+        with closing(self.db()) as db:
+            db.execute("BEGIN")
+            db.executemany("INSERT OR REPLACE INTO settings VALUES (?,?)", [('auth', sealed), ('drive', drive)])
+            self._clear_reports(db)
+            db.commit()
+        return self.info()
+
+    @staticmethod
+    def _clear_reports(db):
+        db.execute("DELETE FROM reports")
+        db.execute("DELETE FROM decisions")
+        db.execute("DELETE FROM settings WHERE key='form'")
+
+    def clear(self, disconnect):
+        with closing(self.db()) as db:
+            db.execute("BEGIN")
+            self._clear_reports(db)
+            if disconnect:
+                db.execute("DELETE FROM settings WHERE key IN ('auth','drive')")
+            db.commit()
+        return self.info()
+
+    def auth(self):
+        data = self.setting("auth")
+        if not data:
+            raise ValueError("Connect Google first, or use a pasted list and a local folder.")
+        return json.loads(protect(data, decrypt=True))
+
+    def token(self):
+        auth = self.auth()
+        return google_api.access_token(auth['client'], auth['refresh'])
+
+    def scan(self, form, demo=False):
+        if demo:
+            tracks, files = sample()
+            name = "Sunday mixtape"
+            form = {}
+        else:
+            youtube, drive = form.get("source") == "youtube", form.get("library") == "drive"
+            folder = form.get("folder", "").strip()
+            if drive and not self.setting("drive"):
+                raise ValueError("Connect Google with Drive access or use a folder on this PC.")
+            urls = list(dict.fromkeys(form.get("link", "").split()))
+            if youtube and not 1 <= len(urls) <= 20:
+                raise ValueError("Add 1–20 playlist links, separated by spaces or new lines.")
+            token = self.token() if youtube or drive else None
+            if youtube:
+                tracks = [item for url in urls for item in google_api.playlist(token, url)]
+            else:
+                tracks = parse_list(form.get("text", ""))
+            files = google_api.drive_files(token, folder) if drive else local_files(folder)
+            if not files:
+                raise ValueError("No supported media files found. Check your folder and try again. No tracks were marked missing.")
+            name = form.get("name", "").strip()[:120] or (
+                ("YouTube playlist" if len(urls) == 1 else f"{len(urls)} playlists") if youtube else "Imported tracks")
+            form = dict(name=name, source="youtube" if youtube else "text",
+                        library="drive" if drive else "local", folder=folder,
+                        text="" if youtube else form.get("text", ""), link=" ".join(urls) if youtube else "")
+        matches = matcher.match_tracks(tracks, files)
+        rows = []
+        for track, match in zip(tracks, matches, strict=True):
+            query = query_for(track)
+            key = digest(form.get('library'), form.get('folder'), track,
+                         sorted(x['id'] for x in match['candidates']))
+            rows.append(dict(**track, **match, key=key, query=query,
+                             search=releases.search_url(query) if query else ""))
+        info = dict(name=name, created=int(time.time()), fileCount=len(files), demo=demo, rows=rows)
+        if demo:
+            return self.apply(info, {})
+        with closing(self.db()) as db:
+            result = self.apply(info, dict(db.execute("SELECT key,pick FROM decisions")))
+            cursor = db.execute("INSERT INTO reports(created,name,summary,payload) VALUES (?,?,?,?)",
+                                (info["created"], name, self.summary(result), json.dumps(info)))
+            result["id"] = cursor.lastrowid
+        self.set("form", json.dumps(form))
+        self.prune()
+        return result
+
+    @staticmethod
+    def summary(report):
+        return json.dumps(dict(total=len(report['rows']),
+                               missing=sum(r['status']=='missing' for r in report['rows'])))
+
+    @staticmethod
+    def apply(report, choices):
+        report = dict(report, rows=[row.copy() for row in report['rows']])
+        for row in report['rows']:
+            pick = choices.get(row['key'])
+            if pick == "missing" and row['candidates']:
+                row.update(status='missing', reason="You rejected the suggested files.", manual=True)
+            elif pick and any(f['id'] == pick for f in row['candidates']):
+                row.update(status='found', reason="You confirmed this file.", manual=True,
+                           candidates=[f for f in row['candidates'] if f['id'] == pick])
+        return report
+
+    def report(self, report_id, decision=None):
+        self.prune()
+        with closing(self.db()) as db:
+            saved = db.execute("SELECT payload FROM reports WHERE id=?", (report_id,)).fetchone()
+            if not saved:
+                raise ValueError("This scan is no longer in history. Run a new scan.")
+            report = json.loads(saved[0])
+            if decision:
+                key, pick = decision['key'], decision['pick']
+                row = next((r for r in report["rows"] if r["key"] == key), None)
+                if not row or not row["candidates"] or (pick not in ('missing', 'reset') and
+                                                       pick not in [f['id'] for f in row['candidates']]):
+                    raise ValueError("The selection has changed. Reopen the scan.")
+                if pick == 'reset':
+                    db.execute("DELETE FROM decisions WHERE key=?", (key,))
+                else:
+                    db.execute("INSERT OR REPLACE INTO decisions VALUES (?, ?)", (key, pick))
+            choices = dict(db.execute("SELECT key,pick FROM decisions"))
+            if decision:
+                # Keep counts in older scans in sync with the shared manual choices.
+                for other_id, payload in db.execute(
+                        "SELECT id,payload FROM reports WHERE id<>? AND instr(payload,?)>0", (report_id, key)):
+                    other = self.apply(json.loads(payload), choices)
+                    db.execute("UPDATE reports SET summary=? WHERE id=?", (self.summary(other), other_id))
+            result = self.apply(report, choices)
+            result['id'] = report_id
+            db.execute("UPDATE reports SET summary=? WHERE id=?", (self.summary(result), report_id))
+            return result
