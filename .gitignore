@@ -1,8 +1,6 @@
 .venv/
 node_modules/
-web/
 build/
-dist/
 release/
 __pycache__/
 *.pyc
@@ -16,3 +14,7 @@ credentials*.json
 .test-data/
 *.spec
 *.zip
+
+# Keep the downloadable Windows app and its bundled Python standard library.
+!/dist/Needle-Windows.zip
+!/dist/Needle/internal/runtime/python312.zip

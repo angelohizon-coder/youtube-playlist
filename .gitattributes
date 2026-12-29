@@ -1,0 +1,3 @@
+# Preserve the exact bytes of the packaged app and generated frontend on checkout.
+/dist/** binary linguist-generated=true
+/web/** binary linguist-generated=true

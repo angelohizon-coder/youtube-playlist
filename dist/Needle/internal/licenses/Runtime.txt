@@ -1,0 +1,6 @@
+Needle for Windows x64
+CPython 3.12.14 with a subset of the original standard library.
+See ../runtime/LICENSE.txt for Python, Microsoft runtime, Tcl/Tk and related notices.
+The accompanying OpenSSL 3 libraries are distributed under Apache License 2.0.
+See Apache-2.0.txt and https://www.openssl.org/
+SQLite is in the public domain. See https://www.sqlite.org/copyright.html
