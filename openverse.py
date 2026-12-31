@@ -10,8 +10,10 @@ import threading
 import time
 from urllib.parse import urlencode
 
+import keywords
 
-_AGENT = "NeedleMusicChecker/1.4 ( https://github.com/angelohizon-coder/youtube-playlist )"
+
+_AGENT = "NeedleMusicChecker/1.7 ( https://github.com/angelohizon-coder/youtube-playlist )"
 _MAX_BYTES = 2 * 1024 * 1024
 _PAGE_SIZE = 10
 _UUID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.ASCII | re.I)
@@ -104,6 +106,10 @@ def _lookup(query):
         rows[identifier] = dict(title=title, artist=_text(item.get("creator")), album="", albumId="",
                                 aliases=[], date="", license=label,
                                 url="https://openverse.org/audio/" + identifier)
+        millis = item.get("duration")
+        if type(millis) is int and 0 < millis <= 604800000:
+            if seconds := keywords.duration_seconds(millis / 1000):
+                rows[identifier]["durationSeconds"] = seconds
     return list(rows.values())
 
 

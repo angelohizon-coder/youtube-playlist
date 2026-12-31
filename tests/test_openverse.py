@@ -18,6 +18,13 @@ TRACK = {
 
 
 class OpenverseTests(unittest.TestCase):
+    def test_metadata_duration_is_in_milliseconds(self):
+        self.reply(dict(TRACK, duration=158900))
+        self.assertEqual(openverse.search("Harbor")[0]["durationSeconds"], 159)
+        for bad in (None, 0, -1, "live", True):
+            self.reply(dict(TRACK, duration=bad))
+            self.assertNotIn("durationSeconds", openverse.search("Rain " + str(bad))[0])
+
     def setUp(self):
         openverse.clear_cache()
         self.addCleanup(openverse.clear_cache)

@@ -9,9 +9,9 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 ROOT = Path(__file__).resolve().parents[1]
 PYTHON = Path(sys.base_prefix)
-MODULES = ("app.py", "catalogs.py", "conversion.py", "discovery.py", "google_api.py", "keywords.py",
+MODULES = ("app.py", "analysis.py", "catalogs.py", "conversion.py", "discovery.py", "enrichment.py", "google_api.py", "keywords.py",
            "library.py", "matcher.py", "media.py", "music_metadata.py", "openverse.py", "organizer.py",
-           "public_playlist.py", "releases.py", "youtube_search.py")
+           "public_playlist.py", "releases.py", "studio.py", "youtube_search.py")
 
 LAUNCHER = r'''
 using System;
@@ -58,7 +58,7 @@ internal static class Needle {
 
 MANIFEST = '''<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
-  <assemblyIdentity name="Needle" version="1.4.0.0" type="win32" processorArchitecture="amd64"/>
+  <assemblyIdentity name="Needle" version="1.7.0.0" type="win32" processorArchitecture="amd64"/>
   <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">
     <security><requestedPrivileges>
       <requestedExecutionLevel level="asInvoker" uiAccess="false"/>

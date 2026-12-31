@@ -31,7 +31,7 @@ _AUDIO_FORMAT = re.compile(
     r"(?:(?:(?:vbr|cbr|[0-9]{2,4}\s*kbps) )?mp3|mp2|(?:24bit )?flac|aac|ogg(?: vorbis| opus)?|"
     r"vorbis|opus|wav|wave|aiff|alac|m4a|wma|shn|shorten|apple lossless|advanced audio coding|"
     r"windows media audio|mpeg-4 audio)", re.I)
-_AGENT = "NeedleMusicChecker/1.4 ( https://github.com/angelohizon-coder/youtube-playlist )"
+_AGENT = "NeedleMusicChecker/1.7 ( https://github.com/angelohizon-coder/youtube-playlist )"
 
 
 def _fetch(source, path):
@@ -111,6 +111,12 @@ def _mb_results(data):
         if note and keywords.is_edition(note) and not keywords.split_edition(title)[1]:
             title = f"{title} ({note})"
         artist = _credit(recording)
+        isrcs = recording.get("isrcs")
+        codes = {row["isrc"] for code in (isrcs if isinstance(isrcs, list) else [])
+                 if "isrc" in (row := music_metadata.valid_fields({"isrc": code}))}
+        identity = {"musicbrainz_trackid": rid}
+        if len(codes) == 1:
+            identity["isrc"] = codes.pop()
         # Recording search uses media.track (only the matched recording).
         # An album lookup instead uses media.tracks (the entire disc).
         names = [_text(a.get("name")) for a in recording.get("aliases", [])]
@@ -123,8 +129,11 @@ def _mb_results(data):
                 albums.setdefault(album.casefold(), (album_id, album, _date(release.get("date"))))
                 # Preserve evidence from every edition, even those grouped or
                 # omitted in the public search results.
-                candidates.append(dict(title=title, artist=artist, album=album,
+                candidates.append(dict(title=title, artist=artist, album=album, musicbrainz_albumid=album_id,
+                                       **identity,
                                        **_release_tags(release, recording["title"])))
+        if not albums:
+            candidates.append(dict(title=title, artist=artist, album="", **identity))
         aliases = [s for s in dict.fromkeys(names) if s and s.casefold() != title.casefold()][:8]
         # Do not let dozens of regional editions crowd out other recordings.
         editions = list(albums.values())[:3] or [("", "", _date(recording.get("first-release-date")))]
@@ -132,6 +141,9 @@ def _mb_results(data):
             page = "release/" + album_id if album_id else "recording/" + rid
             results.append(dict(title=title, artist=artist, album=album, albumId=album_id,
                                 aliases=aliases, url="https://musicbrainz.org/" + page, date=date))
+            length = recording.get("length")
+            if type(length) is int and length > 0:
+                results[-1]["durationSeconds"] = max(1, (length + 500) // 1000)
     return results, candidates
 
 
@@ -261,18 +273,26 @@ def _recording_key(artist, title):
     return keywords.normalize(artist), keywords.normalize(base), keywords.normalize(edition)
 
 
-def album_tags(track: dict) -> dict:
-    """Supply only the release fields on which exact recording matches agree."""
+def recording_matches(track: dict) -> list[dict]:
+    """Return exact credits and edition matches, including IDs absent from the UI."""
     playlist = music_metadata.tags_for(track)
     artist, title = playlist.get("artist", ""), playlist.get("title", "")
     wanted = _recording_key(artist, title)
     if not wanted[0] or not wanted[1]:
-        return {}
+        return []
     album = keywords.normalize(playlist.get("album", ""))
     candidates = search("musicbrainz", f"{artist} {title}"[:512], _for_tags=True)
-    matches = [row for row in candidates
-               if _recording_key(row["artist"], row["title"]) == wanted
-               and (not album or keywords.normalize(row["album"]) == album)]
+    return [row for row in candidates if _recording_key(row["artist"], row["title"]) == wanted
+            and (not album or keywords.normalize(row["album"]) == album)]
+
+
+def album_tags(track: dict) -> dict:
+    """Supply only the release fields on which exact recording matches agree."""
+    return agreed_album(recording_matches(track))
+
+
+def agreed_album(matches):
+    matches = [row for row in matches if row.get("album")]
     if not matches or len({keywords.normalize(row["album"]) for row in matches}) != 1:
         return {}
     first = matches[0]

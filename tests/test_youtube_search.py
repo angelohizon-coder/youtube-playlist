@@ -155,6 +155,37 @@ class SearchTests(unittest.TestCase):
         unknown, = search.find({"title": "Harbor"}, "Harbor")
         self.assertEqual(unknown["level"], "possible")
 
+    def test_duration_reorders_candidates_and_does_not_require_additional_metadata(self):
+        self.respond(page([
+            video(lengthText={"simpleText": "0:23"}),
+            video("otherID1234", lengthText={"simpleText": "3:01"}),
+        ]))
+        rows = search.find({"title": "Harbor", "artist": "North", "durationSeconds": 180}, "Harbor")
+        self.assertEqual([(r["durationSeconds"], r["level"]) for r in rows], [(181, "strong"), (23, "weak")])
+        self.open.assert_called_once()
+
+    def test_alternate_public_terms_are_opt_in_and_bounded(self):
+        self.open.side_effect = [io.BytesIO(page([]).encode()), io.BytesIO(page([video()]).encode())]
+        track = {"title": "Harbor", "artist": "North", "artistAliases": ["Norte"]}
+        row, = search.find(track, "North Harbor", auto_fallback=True)
+        self.assertEqual(row["fallbackQuery"], "Norte Harbor")
+        self.assertEqual(row["level"], "strong")
+        self.assertEqual(self.open.call_count, 2)
+        with patch("google_api.search_videos", return_value=[]) as api:
+            self.assertEqual(search.find(track, "Harbor", lambda: "fake", auto_fallback=True), [])
+            api.assert_called_once_with("fake", "Harbor")
+        self.assertEqual(self.open.call_count, 2)
+
+    def test_single_column_and_rich_rows_skip_invalid_metadata(self):
+        items = [video("broken00001", title=None),
+                 {"richItemRenderer": {"content": video()}},
+                 {"videoWithContextRenderer": video("otherID1234", "Harbor (Cover)")["videoRenderer"]}]
+        data = {"contents": {"singleColumnSearchResultsRenderer": {"sectionListRenderer": {
+            "contents": [{"itemSectionRenderer": {"contents": items}}]}}}}
+        self.respond("<script>window['ytInitialData'] = " + json.dumps(data) + ";</script>")
+        rows = search.find({"title": "Harbor", "artist": "North"}, "Harbor")
+        self.assertEqual([r["level"] for r in rows], ["strong", "weak"])
+
     def test_limits_and_empty_results(self):
         for track, query in (({}, ""), (None, "North"), (TRACK, "a"*513), (TRACK, None)):
             with self.assertRaises(ValueError):

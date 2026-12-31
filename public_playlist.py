@@ -10,6 +10,7 @@ from urllib.parse import urlencode
 from urllib.request import Request, build_opener
 
 import google_api
+import keywords
 
 
 _HOST = "https://www.youtube.com"
@@ -17,7 +18,7 @@ _BROWSE = "/youtubei/v1/browse"
 _MAX_BYTES = 8 * 1024 * 1024
 _PAGE_TIMEOUT = 15
 _NETWORK = threading.Lock()
-_INITIAL = re.compile(r'(?:\bytInitialData|window\["ytInitialData"\])\s*=\s*(?=\{)')
+_INITIAL = re.compile(r"""(?:\bytInitialData|window\[['"]ytInitialData['"]\])\s*=\s*(?=\{)""")
 _VERSION = re.compile(r'"INNERTUBE_(?:CONTEXT_)?CLIENT_VERSION"\s*:\s*"([0-9.]{1,48})"')
 _FALLBACK = "Use Paste list to import the track names instead."
 
@@ -69,6 +70,18 @@ def _text(value):
     return (value.get("simpleText") or "".join(run["text"] for run in value.get("runs", []))).strip()
 
 
+def duration(item):
+    seconds = keywords.duration_seconds(item.get("lengthSeconds"))
+    if not seconds:
+        text = item.get("lengthText")
+        if isinstance(text, dict):
+            try:
+                seconds = keywords.duration_seconds(_text(text))
+            except (KeyError, AttributeError, TypeError):
+                pass
+    return {"durationSeconds": seconds} if seconds else {}
+
+
 def _track(item, playlist_id, number):
     watch = item.get("navigationEndpoint", {}).get("watchEndpoint", {})
     if watch.get("playlistId", playlist_id) != playlist_id:
@@ -83,7 +96,7 @@ def _track(item, playlist_id, number):
         raise ValueError
     if video_id and not google_api._ID.fullmatch(video_id):
         raise ValueError
-    return dict(title=title or "Unavailable video", videoId=video_id, channel=channel,
+    return dict(title=title or "Unavailable video", videoId=video_id, channel=channel, **duration(item),
                 artist=channel.removesuffix(" - Topic") if channel.endswith(" - Topic") else "",
                 unavailable=not title or not video_id or item.get("isPlayable") is False or
                 title.casefold() in {"private video", "deleted video", "[private video]", "[deleted video]"})

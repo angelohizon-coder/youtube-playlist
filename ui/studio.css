@@ -1,0 +1,114 @@
+.scan.dragging{outline:3px dashed var(--accent);outline-offset:4px}
+.dropHint{text-align:center;margin:12px 0;font-size:13px}
+.libraryBar{display:flex;flex-wrap:wrap;align-items:center;gap:14px 30px;padding:17px 22px;margin:-4px 0 20px}
+.completion{flex:1 1 260px;font-size:14px}
+.libraryBar .controls{gap:12px}
+.libraryBar .check,.studio .check{margin:0;font-size:13px;line-height:1.5;display:flex;align-items:center;gap:8px}
+.libraryBar small,.studio small{font-size:13px;line-height:1.45;color:var(--dim);display:block}
+.libraryBar progress,.job progress{display:block;width:100%;height:8px;border:0;margin:9px 0 3px;appearance:none;border-radius:8px;overflow:hidden;background:var(--line)}
+progress::-webkit-progress-bar{background:var(--line)}
+progress::-webkit-progress-value{background:var(--accent);border-radius:8px}
+.libraryBar .barNotice{flex-basis:100%}
+.results.compact .track{padding-block:8px}
+.results.compact .track .album{display:none}
+.results.grid .resultTracks{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,306px),1fr));gap:12px;padding:0 18px 16px}
+.results.grid .track{display:flex;flex-direction:column;align-items:flex-start;gap:12px;border:1px solid var(--line);border-radius:14px;padding:16px}
+.results.grid .track .tag{padding:0}
+.results.grid .trackActions{margin-top:auto}
+dialog.studio{width:min(890px,95vw);max-height:92dvh;overscroll-behavior:contain;overflow-y:auto;overflow-wrap:anywhere}
+.studioTop{position:sticky;top:0;background:var(--paper);z-index:2;padding:14px 24px;border-bottom:1px solid var(--line)}
+.studioTop h2 .lucide{color:var(--hot);width:23px;height:23px}
+.studioTop p{margin:8px 0 0}
+.studioBody{padding:20px 24px 24px}
+.studio :is(.primary,.outline,.plain){font-size:14px;min-height:40px;padding:9px 14px;white-space:normal}
+.studio .primary,.libraryBar .primary{background:#c73b13;color:#fff}
+.studioTabs{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0 0}
+.studioTabs button{flex:1;min-height:38px;color:var(--dim);padding:6px 8px;border-radius:9px}
+.studioTabs button[aria-pressed=true]{color:var(--hot);background:var(--wash)}
+.studio :is(button,select,a){touch-action:manipulation}
+.studio :is(.controls,.row){flex-wrap:wrap;gap:10px}
+.studio .editGrid,.paths,.comparison,.metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.studio label{margin:0}
+.studio input:not([type=checkbox]),.studio select,.studio textarea{margin-top:6px;padding:8px 10px;min-height:40px}
+.studio label.check input,.studioRow input{accent-color:var(--accent);width:17px;height:17px;flex:none;margin:0}
+.paths>div{background:var(--pale);padding:14px;border:1px solid var(--line);border-radius:14px}
+.paths>div:only-child{grid-column:1/-1}
+.paths small,.studio .sourceInfo{margin-top:10px}
+.studio .sourceInfo{font-size:13px;gap:12px 20px;color:var(--dim);margin-bottom:12px}
+.sourceInfo button:last-child{margin-left:auto}
+.studioEmpty{padding:30px 12px;text-align:center}
+.studioEmpty p{font-size:14px;max-width:440px;margin:8px auto}
+.studioEmpty .lucide{width:40px;height:40px;color:var(--accent)}
+.studio h3{margin:12px 0}
+.studio .job,.queueActions,.toolsBox{padding:14px 16px;margin:14px 0;background:var(--pale);border-radius:12px;font-size:14px}
+.studio .job{margin-bottom:0}
+.studio .job small{max-height:40px;overflow:auto}
+.queueActions>.controls{align-items:center;margin:0 0 10px;gap:12px 20px}
+.queueActions label:not(.check){display:flex;align-items:center;gap:10px}
+.queueActions select{width:auto;margin:0}
+.studio .queueFilter{align-items:baseline}
+.studio .queueFilter input{flex:1 1 220px}
+.studio .queueFilter select{flex:0 1 180px}
+.studio .selection{margin:10px 0}
+.studio .selection .text{font-size:13px;min-height:34px}
+.studioRow{border-top:1px solid var(--line);display:flex;align-items:center;gap:12px;padding:13px 0}
+.studioRow .rowMain{flex:1;min-width:0}
+.studioRow .rowMain b{font-size:15px;font-weight:650}
+.rowMain small{margin-top:3px}
+.studioRow .controls{gap:5px}
+.studio .album,.comparison img{height:44px;width:44px;object-fit:cover;border-radius:10px;flex:none}
+.resultTracks img.album{object-fit:cover}
+.studio .failed{color:var(--hot);font-weight:600}
+.studio :is(.good,.saved){color:#187354;font-weight:650}
+:root[data-theme=dark] .studio :is(.good,.saved){color:#96edc7}
+.studio .skipped{font-style:italic}
+.studio .toolsBox summary{cursor:pointer;font-weight:650}
+.toolsBox[open] summary,.toolsBox label,.toolsBox p,.studio .toolsBox .editGrid{margin-block:12px}
+.studio .toolsBox input:not([type=checkbox]){background:var(--paper)}
+.studio .toolsBox section{padding:8px 0}
+.studio .preferences{display:grid;gap:16px}
+.preferences h3{margin:0}
+.studio .tokens{gap:6px}
+.tokens button{font-family:monospace;background:var(--wash);border-radius:8px;padding:6px;font-size:12px}
+.qualitySummary{margin-top:18px}
+.metrics{grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-bottom:14px}
+.metrics div{border:1px solid var(--line);border-radius:12px;padding:12px}
+.metrics b{font-size:24px;letter-spacing:-.04em}
+.studio .hint{font-size:13px;margin:8px 0;line-height:1.6}
+.studio .comparison{margin:14px 0;max-height:320px;overflow-y:auto}
+.comparison article{padding:12px;border-radius:12px;border:1px solid var(--line);display:flex;flex-direction:column;gap:8px;align-items:flex-start;font-size:14px}
+.comparison .controls{margin-top:auto}
+.comparison article.picked{border-color:var(--hot);background:var(--wash)}
+.studio .chosen{font-size:13px;color:var(--hot)}
+.editSheet .row.between>div{flex:1}
+.editSheet h2{display:block}
+.editSheet .eyebrow{font-size:11px}
+.studio .player{position:sticky;bottom:0;background:var(--pale);border-top:1px solid var(--line);padding:7px 22px 12px;font-size:14px;z-index:1}
+.player b{white-space:nowrap;text-overflow:ellipsis;overflow:hidden;max-width:78%}
+.player audio{width:100%;height:42px}
+.studio .player small{text-align:center;font-size:12px}
+@media(max-width:660px){
+ .libraryBar{padding:15px;gap:12px}
+ .libraryBar .controls{flex:1 1 100%;justify-content:space-between;gap:6px}
+ .libraryBar .primary{font-size:14px;padding:10px 13px;white-space:normal;flex:auto}
+ dialog.studio{width:96vw}
+ .studioTop{padding:10px 14px}
+ .studioBody{padding:15px}
+ .studioTop h2{font-size:18px}
+ .studioTop h2 .lucide{display:none}
+ .studio .studioTabs button{font-size:13px;padding:4px}
+ .studio .editGrid,.paths,.comparison{grid-template-columns:minmax(0,1fr)}
+ .metrics{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .studio .queueFilter select{flex:1 1 100%}
+ .studio .sourceInfo button:last-child{margin:0}
+ .studio .studioRow{flex-wrap:wrap;gap:9px}
+ .studioRow .controls{flex:1 1 100%;justify-content:flex-end}
+ .studioRow .rowMain{min-width:100px}
+ .studio .toolsBox,.queueActions,.studio .job{padding:12px}
+ .studio .queueActions label:not(.check){width:100%;flex-wrap:wrap}
+ .studio .queueActions select{flex:1}
+ .queueActions .primary{width:100%}
+ .studio .job .row{gap:3px}
+ .studio .player{padding:4px 12px}
+ .studio .selection{gap:4px}
+}

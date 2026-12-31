@@ -2,7 +2,7 @@ import {useEffect,useRef,useState} from 'react'
 import {ArrowUpRight,FileAudio,LoaderCircle,Search} from 'lucide-react'
 import {external,request,trackInfo,type Song} from './api'
 
-type Video={videoId:string;title:string;channel:string;artist:string;level:'strong'|'possible'|'weak';reason:string}
+type Video={videoId:string;title:string;channel:string;artist:string;level:'strong'|'possible'|'weak';reason:string;durationSeconds?:number;fallbackQuery?:string}
 type Tags=Record<string,string>
 type Folders={session:string;source:string;output:string}
 type Info={tags:Tags;folders:Folders|null;connected?:boolean}
@@ -11,7 +11,9 @@ type Props={song:Song;terms?:string;expand?:boolean;disabled:boolean;lock:(activ
 
 function metadata(s:Song,video?:Video){
  const {album_artist,track,disc,date,genre,composer}=s
+ const {isrc,publisher,lyricist,performer,conductor,arranger,producer,catalog_number,musicbrainz_trackid,musicbrainz_albumid}=s
  return {...trackInfo(s),album_artist,track,disc,date,genre,composer,videoId:video?.videoId||'',
+   isrc,publisher,lyricist,performer,conductor,arranger,producer,catalog_number,musicbrainz_trackid,musicbrainz_albumid,
    artist:s.artist||video?.artist||'',channel:video?.channel||s.channel}
 }
 function describe(tags:Tags){
@@ -36,6 +38,7 @@ export function AudioPanel({song,terms,expand,disabled,lock}:Props){
  const [format,setFormat]=useState('best')
  const [enrich,setEnrich]=useState(false)
  const [account,setAccount]=useState(false)
+ const [fallback,setFallback]=useState(false)
  const [task,setTask]=useState('')
  const [message,setMessage]=useState('')
  const [error,setError]=useState('')
@@ -72,7 +75,8 @@ export function AudioPanel({song,terms,expand,disabled,lock}:Props){
        setQuery(input)
        setTask('Looking up the YouTube link…')
        setVideo(undefined);setVideos([])
-       const rows=await request<Video[]>('youtubeSearch',{track:metadata(song,original),query:input.trim(),account})
+       const rows=await request<Video[]>('youtubeSearch',{track:metadata(song,original),query:input.trim(),account,
+         autoFallback:fallback&&!account,aliases:song.aliases||[]})
        setVideos(rows)
        const strong=rows.filter(row=>row.level==='strong')
        match=strong.length===1?strong[0]:undefined
@@ -84,9 +88,10 @@ export function AudioPanel({song,terms,expand,disabled,lock}:Props){
        if(action==='find'){setMessage('Matched one recording. Check the link before saving.');return}
      }
      setTask(mode==='reuse'?'Matching and organizing your local recording…':'Choose your source and destination in Windows. Needle will name and tag a new copy.')
-     const result=await request<Saved>('organize',{track:metadata(song,match),format,source:mode,enrich,
+     const result=await request<Saved>('organize',{track:metadata(song,match),format,source:mode,enrich,report:song.reportId,row:song.key,
        session:mode==='reuse'?info.folders?.session:undefined})
      if(result.path){
+       window.dispatchEvent(new CustomEvent('needle-copy',{detail:song.reportId}))
        setSaved(result);setInfo({...info,folders:result.folders})
        if(mode==='folder')setMode('reuse')
      }else setMessage('Canceled. No file was saved.')
@@ -103,6 +108,8 @@ export function AudioPanel({song,terms,expand,disabled,lock}:Props){
     <button className="outline" disabled={busy||!info||!input.trim()} onClick={()=>run('find')}><Search/>{link?'Check link':'Find link'}</button>
    </div>
    <p className="hint">Searching sends these words to YouTube. Known links stay on this PC. Only your own local file supplies audio.</p>
+   {!account&&!link&&<label className="check"><input type="checkbox" disabled={busy} checked={fallback}
+     onChange={e=>setFallback(e.target.checked)}/>Try alternate title and artist terms automatically if needed</label>}
    {info?.connected&&!link&&<label className="check">
     <input type="checkbox" checked={account} disabled={busy} onChange={e=>setAccount(e.target.checked)}/>
     Use my connected Google account for YouTube searches
@@ -111,7 +118,8 @@ export function AudioPanel({song,terms,expand,disabled,lock}:Props){
     {videos.map(v=><div key={v.videoId}>
      <label className="check"><input type="radio" name="recording" checked={v.videoId===video?.videoId}
        disabled={busy} onChange={()=>select(v)}/><span>{v.title}<small>{v.channel}</small></span></label>
-     <small>{v.reason}</small><Links id={v.videoId} terms=""/>
+     <small>{v.reason}{v.durationSeconds?' · '+Math.floor(v.durationSeconds/60)+':'+String(v.durationSeconds%60).padStart(2,'0'):''}</small>
+     {v.fallbackQuery&&<small>Alternative search · {v.fallbackQuery}</small>}<Links id={v.videoId} terms=""/>
     </div>)}
    </div>}
    {!!video&&!videos.length&&<div className="knownVideo"><b>{video.reason}</b><Links id={video.videoId} terms=""/></div>}
@@ -153,7 +161,7 @@ export function AudioPanel({song,terms,expand,disabled,lock}:Props){
     {(task||(message&&!videos.length))&&<p role="status">{task||message}</p>}
     {error&&<p role="alert" className="notice warn">{error}</p>}
     {saved&&<div role="status" className="tagPreview"><b>Saved {saved.format.toUpperCase()} · {saved.codec.toUpperCase()} source</b>
-     <p>{saved.path}</p><small>{describe(saved.tags)}<br/>{saved.warning} Scan your library again to include this copy.</small>
+     <p>{saved.path}</p><small>{describe(saved.tags)}<br/>{saved.warning}</small>
     </div>}
    </div>
   </div>

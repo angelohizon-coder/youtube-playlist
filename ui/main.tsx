@@ -4,6 +4,7 @@ import {ArrowRight,ArrowLeftRight,ArrowUpRight,AudioLines,ChevronRight,Check,Com
 import {external,request,type Report,type Info,type Song,type ScanForm} from './api'
 import {RecordArt,ServiceIcon} from './art'
 import {copiedPlaylist} from './playlistPaste'
+import {droppedFiles} from './drop'
 import {Results,TrackDetails} from './results'
 import './style.css'
 
@@ -40,6 +41,7 @@ function App(){
  const [done,setDone]=useState(false)
  const [ready,setReady]=useState(false)
  const [reportPage,setReportPage]=useState(0)
+ const [dragging,setDragging]=useState(false)
  const upload=useRef<HTMLInputElement>(null)
  const namesFile=useRef<HTMLInputElement>(null)
  const creds=useRef<HTMLInputElement>(null)
@@ -131,7 +133,13 @@ function App(){
     </div>
     <RecordArt/>
    </section>
-   <section className="card scan">
+   <section className={'card scan'+(dragging?' dragging':'')} onDragOver={e=>{
+     if(e.dataTransfer.types.includes('Files')){e.preventDefault();setDragging(true)}
+   }} onDragLeave={e=>{if(!e.currentTarget.contains(e.relatedTarget as Node))setDragging(false)}} onDrop={e=>{
+     e.preventDefault();setDragging(false)
+     const data=e.dataTransfer
+     run('Reading dropped files…',async()=>update(await droppedFiles(data)))
+   }}>
     <div className="sources">
      <div className="source">
       <h2><span className="step">01</span> Playlist</h2>
@@ -187,7 +195,12 @@ function App(){
      </div>
     </div>
    </section>
-   </>:<Results key={reportPage} report={report} back={()=>{setReport(null);setError('')}} select={s=>{setSong(s);show('song')}}/>}
+   <p className="hint dropHint">Drop a TXT, CSV or TSV playlist on the scanner. Drop a music folder to compare filenames only.</p>
+   </>:<Results key={reportPage} report={report} back={()=>{setReport(null);setError('')}}
+    refreshed={next=>{
+      setReport(old=>old?.id===next.id?next:old)
+      setInfo(old=>({...old,history:old.history.map(h=>h.id!==next.id?h:{...h,missing:next.rows.filter(r=>r.status==='missing').length})}))
+    }} select={s=>{setSong({...s,reportId:report.id});show('song')}}/>}
    {!dialog&&panel}
    {!report&&<section className="recent">
      <div className="row between"><h2><History/> Recent scans</h2>
@@ -197,7 +210,7 @@ function App(){
        setReport(await request('report',{id:h.id}));setReportPage(p=>p+1);window.scrollTo(0,0)
      })}><ListMusic/><b>{h.name}</b><span>{h.total} tracks · {h.missing} missing</span><time>{fmt(h.created)}</time><ChevronRight/></button>)}
    </section>}
-   <footer className="row between"><span>Needle 1.4.0 · Stored on this PC</span><button className="text" disabled={!!busy} onClick={()=>show('quit')}><Power/>Quit Needle</button></footer>
+   <footer className="row between"><span>Needle 1.7.0 · Stored on this PC</span><button className="text" disabled={!!busy} onClick={()=>show('quit')}><Power/>Quit Needle</button></footer>
   </main>
   {dialog&&<Modal title={{connect:'Connect Google',settings:'Settings',list:'Your playlists',song:song?.status==='missing'?'Find releases':'Track details',quit:'Quit Needle?'}[dialog]} locked={!!busy||converting} close={close}>
     {dialog==='connect'&&<>

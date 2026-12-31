@@ -134,7 +134,8 @@ class GoogleTests(unittest.TestCase):
                 {"id": "shortcut", "name": "song.mp3", "parents": ["ROOT"],
                  "mimeType": "application/vnd.google-apps.shortcut"},
                 {"id": "text", "name": "notes.txt", "parents": ["ROOT"]},
-                {"id": "video", "name": "film", "mimeType": "video/mp4", "parents": ["ROOT"]},
+                {"id": "video", "name": "film", "mimeType": "video/mp4", "parents": ["ROOT"],
+                 "videoMediaMetadata": {"durationMillis": "145055"}},
             ]},
             {"files": [
                 {"id": "audio", "name": "song.MP3", "parents": ["folder"]},
@@ -143,6 +144,9 @@ class GoogleTests(unittest.TestCase):
         ]
         files = google.drive_files("token", "")
         self.assertEqual([f["path"] for f in files], ["My Drive/film", "My Drive/Music/song.MP3"])
+        self.assertEqual(files[0]["durationSeconds"], 145)
+        self.assertNotIn("durationSeconds", files[1])
+        self.assertIn("videoMediaMetadata(durationMillis)", request.call_args.kwargs["params"]["fields"])
         self.assertTrue(request.call_args_list[0].args[0].endswith("/root"))
         self.assertIn("'folder' in parents", request.call_args.kwargs["params"]["q"])
         self.assertEqual(request.call_args_list[2].kwargs["params"]["pageToken"], "more")

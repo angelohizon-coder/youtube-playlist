@@ -46,6 +46,36 @@ class DiscoveryTests(unittest.TestCase):
         self.openverse.assert_not_called()
         self.nyaa.assert_not_called()
 
+    def test_opt_in_alternate_search_stops_at_match_and_respects_source_and_privacy(self):
+        self.catalog.side_effect = [[], [recording()]]
+        result = self.search(source="musicbrainz", autoFallback=True,
+                             track=self.track | {"path": "private", "aliases": ["Autumn"]})
+        self.assertEqual(result["searched"], ["Aki Station", "Autumn Station"])
+        self.assertEqual(result["results"][0]["level"], "strong")
+        self.assertEqual([call.args for call in self.catalog.call_args_list],
+                         [("musicbrainz", "Aki Station"), ("musicbrainz", "Autumn Station")])
+        self.openverse.assert_not_called()
+        self.nyaa.assert_not_called()
+
+    def test_automatic_fallback_after_unrelated_results_is_bounded(self):
+        self.catalog.return_value = [recording(artist="Unrelated")]
+        result = self.search(source="archive", track=dict(title="달빛", artist="하늘"),
+                             query="하늘 달빛", autoFallback=True)
+        self.assertEqual(result["searched"][:2], ["하늘 달빛", "haneul dalbit"])
+        self.assertLessEqual(len(result["searched"]), 3)
+        self.catalog.side_effect = ValueError("Temporarily blocked")
+        result = self.search(source="archive", autoFallback=True)
+        self.assertEqual(result["searched"], ["Aki Station"])
+
+    def test_duration_mismatch_never_seeds_extra_catalog_aliases(self):
+        self.catalog.return_value = [recording(durationSeconds=20), recording(album="Coast", durationSeconds=185)]
+        result = self.search(source="musicbrainz", track=self.track | {"durationSeconds": 182})
+        self.assertEqual([r["level"] for r in result["results"]], ["strong", "weak"])
+        self.assertEqual(result["results"][0]["durationSeconds"], 185)
+        self.assertNotIn("Aki Eastbound", result["variants"])
+        self.assertIn("length", result["results"][1]["reason"])
+
+
     def test_torrents_use_only_torrent_providers_and_keep_links_to_detail_pages(self):
         self.catalog.return_value = [recording() | dict(url="https://archive.org/details/artist", torrent=True,
                                                          albumId="", license="CC BY")]

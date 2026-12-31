@@ -170,6 +170,31 @@ class MatcherTests(unittest.TestCase):
         self.assertEqual(match_tracks([], []), [])
         self.assertEqual(compare("Skyline")["status"], "missing")
 
+    def test_supplied_tag_evidence_and_duration_conflicts(self):
+        track = dict(title="Harbor", artist="North", durationSeconds=180)
+        files = inventory("0001.flac", "North - Harbor.mp3")
+        files[0].update(tags={"artist": "North", "title": "Harbor"}, durationSeconds=182)
+        files[1]["durationSeconds"] = 216
+        row, = match_tracks([track], files)
+        self.assertEqual((row["status"], row["candidates"]), ("found", [files[0]]))
+        row, = match_tracks([track], files[1:])
+        self.assertEqual(row["status"], "review")
+        self.assertIn("length", row["reason"])
+        files[1].update(durationSeconds=180, tags={"artist": "North", "title": "Harbor (Cover)"})
+        self.assertEqual(match_tracks([track], files[1:])[0]["status"], "review")
+        self.assertEqual(match_tracks([track], files[1:], exact_only=True)[0]["status"], "missing")
+        files[0].update(tags={"purl": "https://music.youtube.com/watch?v=Aa_Bc-12345"})
+        identified = match_tracks([dict(track, videoId="Aa_Bc-12345")], files[:1])[0]
+        self.assertEqual(identified["status"], "found")
+
+    def test_alternate_spellings_and_edition_flags_do_not_auto_confirm(self):
+        for title, filename in [("가수 - 노래", "Gasu - Norae.flac"),
+                                ("林海《月光 (Yuèguāng)》", "林海 - Yueguang.flac"),
+                                ("【翻唱】林海《月光》", "林海 - 月光.flac"),
+                                ("North - Harbor", "[Cover] North - Harbor.flac")]:
+            with self.subTest(title=title):
+                self.assertEqual(compare(title, filename)["status"], "review")
+
 
 if __name__ == "__main__":
     unittest.main()

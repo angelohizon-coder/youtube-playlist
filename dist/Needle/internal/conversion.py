@@ -100,11 +100,11 @@ def _input_args(ffmpeg, source):
     return ["-protocol_whitelist", "file", "-f", _INPUT[source.suffix.lower()], "-i", str(source)]
 
 
-def _run(command, timeout, *, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL):
+def _run(command, timeout, *, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL):
     return subprocess.run(
         command, shell=False, cwd=Path(command[0]).parent, timeout=timeout,
         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-        stdin=subprocess.DEVNULL, stdout=stdout, stderr=stderr,
+        stdin=stdin, stdout=stdout, stderr=stderr,
         env={k: v for k, v in os.environ.items() if k.upper() != "FFREPORT"})
 
 
@@ -116,6 +116,11 @@ def _tags(fields):
         if (isinstance(key, str) and key.casefold() == "purl" and isinstance(value, str)
                 and len(value) <= 512 and re.fullmatch(r"https?://[^\s\x00-\x1f\x7f-\x9f\ud800-\udfff]+", value, re.I)):
             result["purl"] = value
+        if isinstance(key, str) and isinstance(value, str):
+            if key.lower() == "replaygain_track_gain" and re.fullmatch(r"[+-]?\d{1,3}(?:\.\d{1,6})? dB", value):
+                result[key.lower()] = value
+            if key.lower() == "replaygain_track_peak" and re.fullmatch(r"\d{1,3}(?:\.\d{1,9})?", value):
+                result[key.lower()] = value
     return result
 
 
@@ -159,20 +164,21 @@ def _ffmetadata(text):
     return tags
 
 
-def probe(ffmpeg: Path, source: Path) -> dict:
-    """Read container and first-audio tags. Stream tags take precedence."""
+def _probe_details(ffmpeg: Path, source: Path):
+    """Return selected tags plus technical details for local analysis."""
     inputs = _input_args(ffmpeg, source)
     ffprobe = ffmpeg.with_name("ffprobe.exe")
     if _local(ffprobe) and ffprobe.is_file():
         try:
             text, _ = _inspect([str(ffprobe), "-v", "error", "-select_streams", "a:0",
-                                "-show_entries", "stream=codec_name:stream_tags:format_tags",
+                                "-show_entries", "stream=codec_name,sample_rate,channels,bit_rate,duration,"
+                                "bits_per_sample,bits_per_raw_sample:stream_tags:format=duration:format_tags",
                                 "-of", "json", *inputs])
             info = json.loads(text)
             stream = info["streams"][0]
             tags = _tags(info.get("format", {}).get("tags", {}))
             tags.update(_tags(stream.get("tags", {})))
-            return {"codec": stream["codec_name"].lower(), "tags": tags}
+            return {"codec": stream["codec_name"].lower(), "tags": tags}, stream, info.get("format", {}), ""
         except (OSError, subprocess.TimeoutExpired, ValueError, KeyError, IndexError, TypeError, AttributeError):
             pass  # An incompatible optional ffprobe should not block FFmpeg.
 
@@ -186,7 +192,28 @@ def probe(ffmpeg: Path, source: Path) -> dict:
     audio = re.search(r"^  Stream #0:\d+[^:\r\n]*: Audio: ([A-Za-z0-9_]+)", log, re.M)
     if not audio:
         raise ValueError(_NO_AUDIO)
-    return {"codec": audio[1].lower(), "tags": _ffmetadata(text)}
+    return {"codec": audio[1].lower(), "tags": _ffmetadata(text)}, {}, {}, log
+
+
+def probe(ffmpeg: Path, source: Path) -> dict:
+    """Read container and first-audio tags. Stream tags take precedence."""
+    return _probe_details(ffmpeg, source)[0]
+
+
+def _replaygain(ffmpeg, inputs):
+    # A separate decoder pass measures loudness. No gain filter is present in
+    # the command that writes the user's file, including stream-copy exports.
+    with TemporaryFile() as log:
+        result = _run([str(ffmpeg), "-nostdin", "-hide_banner", "-nostats", "-xerror",
+                       *inputs, "-map", "0:a:0", "-af", "replaygain", "-f", "null", "-"],
+                      _TIMEOUT, stderr=log)
+        log.seek(max(0, log.tell() - 8192))
+        text = log.read(8192).decode("utf-8", "replace")
+    gain = re.search(r"\[Parsed_replaygain_[^\]]+\]\s+track_gain\s*=\s*([+-]?\d+\.\d+ dB)", text)
+    peak = re.search(r"\[Parsed_replaygain_[^\]]+\]\s+track_peak\s*=\s*(\d+\.\d+)", text)
+    if result.returncode or not gain or not peak:
+        raise ValueError("FFmpeg could not measure ReplayGain. Retry without ReplayGain.")
+    return {"replaygain_track_gain": gain[1], "replaygain_track_peak": peak[1]}
 
 
 def _choose(fmt):
@@ -238,6 +265,12 @@ def _encode(ffmpeg, inputs, destination, ext, encoder, tags):
     output = staging / ("audio." + ext)
     try:
         metadata = [arg for key, value in tags.items() for arg in ("-metadata", f"{key}={value}")]
+        # The ordinary iTunes tag set silently drops custom fields. Use MP4
+        # metadata keys when writing credits, identifiers or ReplayGain.
+        standard = {"artist", "album", "album_artist", "title", "comment", "composer",
+                    "genre", "track", "disc", "date", "copyright", "purl"}
+        if ext == "m4a" and tags.keys() - standard:
+            metadata.extend(["-movflags", "+use_metadata_tags"])
         command = [
             str(ffmpeg), "-nostdin", "-hide_banner", "-loglevel", "error", "-n",
             "-xerror", "-abort_on", "empty_output", *inputs,
@@ -258,7 +291,7 @@ def _encode(ffmpeg, inputs, destination, ext, encoder, tags):
 
 
 def write_audio(ffmpeg: Path, source: Path, destination: Path, fmt: str,
-                probe_result: dict, tags: dict) -> None:
+                probe_result: dict, tags: dict, *, replaygain=False) -> None:
     """Save a new tagged file. Use None to explicitly remove a known tag."""
     if fmt not in ("best", "mp3", "flac"):
         raise ValueError("Choose best quality, MP3 or FLAC.")
@@ -275,6 +308,8 @@ def write_audio(ffmpeg: Path, source: Path, destination: Path, fmt: str,
     if ext in ("m4a", "mp3") and "purl" in merged and tags.get("comment", "") is not None:
         merged.setdefault("comment", merged["purl"])
     try:
+        if replaygain:
+            merged.update(_replaygain(ffmpeg, inputs))
         _encode(ffmpeg, inputs, destination, ext, encoder, merged)
     except subprocess.TimeoutExpired as exc:
         raise ValueError("Conversion exceeded ten minutes. Try a shorter recording.") from exc

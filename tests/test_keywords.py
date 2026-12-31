@@ -1,9 +1,74 @@
 import unittest
+from unittest.mock import patch
 
-from keywords import describe, normalize, romanize
+from keywords import _mandarin_reader, describe, duration_seconds, duration_match, normalize, romanize
 
 
 class KeywordTests(unittest.TestCase):
+    def test_mandarin_hints_preserve_original_title_and_need_language_evidence(self):
+        reader = {"林海": "lin hai", "月光": "yue guang"}.__getitem__
+        with patch("keywords._mandarin_reader", return_value=reader) as service:
+            for track in ({"title": "林海《月光》"}, {"title": "月光", "artist": "林海", "language": "zh-Hant"}):
+                song = describe(track)
+                self.assertEqual((song["artist"], song["title"]), ("林海", "月光"))
+                self.assertEqual(song["variants"][0], "林海 月光")
+                self.assertIn("lin hai yue guang", song["variants"])
+                self.assertIn("linhai yueguang", song["variants"])
+            bilingual = describe({"title": "林海《月光 (Yuèguāng)》"})
+            self.assertIn("lin hai yue guang", bilingual["variants"])
+            self.assertNotIn("lin hai yue guang Yuèguāng", bilingual["variants"])
+            service.reset_mock()
+            for track in ({"title": "月光"}, {"title": "林海「月光」"},
+                          {"title": "林海《月光》", "language": "ja"}, {"title": "あおい《月光》"}):
+                self.assertNotIn("lin hai yue guang", describe(track)["variants"])
+            service.assert_not_called()
+
+    def test_system_icu_and_graceful_fallback(self):
+        if _mandarin_reader() is not None:
+            self.assertIn("lin hai yue guang", describe({"title": "林海《月光》"})["variants"])
+        with patch("keywords._mandarin_reader", return_value=None):
+            self.assertEqual(describe({"title": "林海《月光》"})["variants"][0], "林海 月光")
+
+    def test_hangul_and_explicit_chinese_readings(self):
+        for word, hint in [("하늘", "haneul"), ("달빛", "dalbit"), ("서울", "seoul"),
+                           ("음악", "eumak"), ("국물", "gungmul"), ("봄날", "bomnal")]:
+            self.assertEqual(romanize(word), hint)
+        korean = describe({"title": "[MV] 하늘 '달빛 (Moonlight)' Official Video"})
+        self.assertEqual(korean["artist"], "하늘")
+        self.assertIn("하늘 Moonlight", korean["variants"])
+        self.assertIn("haneul dalbit Moonlight", korean["variants"])
+        mandarin = describe({"title": "林海《月光 (Yuèguāng)》官方MV"})
+        self.assertEqual(mandarin["artist"], "林海")
+        self.assertIn("林海 Yuèguāng", mandarin["variants"])
+        self.assertIn("林海 月光", mandarin["variants"])
+        self.assertEqual(romanize("月光"), "月光")
+        self.assertEqual(describe({"title": "《月光》"})["title"], "月光")
+
+    def test_multilingual_edition_and_position(self):
+        for label, base, edition in [
+            ("【翻唱】林海《月光》", "月光", "翻唱"),
+            ("【歌ってみた】空「希望」", "希望", "歌ってみた"),
+            ("가수 - 노래 (라이브)", "노래", "라이브"),
+            ("가수 - 노래 (리믹스)", "노래", "리믹스"),
+            ("林海《月光》伴奏", "月光", "伴奏"),
+            ("[Cover] North - Harbor", "Harbor", "Cover"),
+            ("North - Harbor (Inst.)", "Harbor", "Inst."),
+            ("North - Harbor (Piano Instrumental)", "Harbor", "Piano Instrumental"),
+        ]:
+            song = describe({"title": label})
+            self.assertEqual((song["base"], song["edition"]), (base, edition))
+
+    def test_duration_formats_and_usable_comparisons(self):
+        for value, expected in [(240, 240), ("5:09", 309), ("1:05:10", 3910),
+                                ("PT3M7.8S", 188), ("120.52", 121), ("PT1H", 3600)]:
+            self.assertEqual(duration_seconds(value), expected)
+        for value in [None, False, 0, "Live", "3:60", "1:60:00", "PT", "-35", float("nan"), 10**100]:
+            self.assertIsNone(duration_seconds(value))
+        song = {"durationSeconds": 183}
+        self.assertIsNone(duration_match(song, {}))
+        self.assertTrue(duration_match(song, {"durationSeconds": "3:00"}))
+        self.assertFalse(duration_match(song, {"durationSeconds": 198}))
+
     def test_layered_labels_artist_and_album(self):
         song = describe({"title": "Yuzu Moon - Sunroom (Live) [Official MV] [HD]",
                          "album": "Evening", "channel": "Upload Station"})

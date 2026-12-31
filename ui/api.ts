@@ -3,7 +3,7 @@ export const providers={archive:'Internet Archive',openverse:'Openverse',nyaa:'N
 export const searchGroups={all:'all',free:'free music',torrents:'torrents'}
 export type Provider = keyof typeof providers
 export type SearchOptions = {
-  source:keyof typeof searchGroups|Provider; quality:'any'|'lossless'|'lossy'
+  source:keyof typeof searchGroups|Provider; quality:'any'|'lossless'|'lossy'; autoFallback?:boolean
 }
 export type ReleaseLink = {source:Provider; url:string; albumId?:string; torrent?:boolean; license?:string}
 export type Release = {
@@ -18,10 +18,13 @@ export type Keywords = {
 export type Song = Keywords & {
   title:string; artist:string; channel:string; videoId:string; status:Status; reason:string
   track?:string; disc?:string; album_artist?:string; date?:string; genre?:string; composer?:string
+  durationSeconds?:number; organizedPath?:string; reportId?:number
+  language?:string;isrc?:string;publisher?:string;lyricist?:string;performer?:string;conductor?:string;
+  arranger?:string;producer?:string;catalog_number?:string;musicbrainz_trackid?:string;musicbrainz_albumid?:string
   key:string; search:string; album?:string; manual?:boolean; discovery?:SearchSnapshot
   candidates:{id:string;name:string;path:string;url:string}[]
 }
-export type Report = { id:number; name:string; created:number; demo:boolean; fileCount:number; subfolderCount?:number; rows:Song[] }
+export type Report = { id:number; name:string; created:number; demo:boolean; fileCount:number; subfolderCount?:number; localFolder?:string; rows:Song[] }
 export type ScanForm = { source:'public'|'youtube'|'text'; library:'drive'|'local'|'names'; name:string; link:string; folder:string; filenames:string; text:string }
 export type Info = {connected:boolean; drive:boolean; dark:boolean; history:{id:number; name:string; total:number; missing:number; created:number}[]; form:Partial<ScanForm>}
 export const labels:Record<Status,string> = {missing:'Missing', found:'Found', review:'Review', duplicate:'Duplicates', unavailable:'Unavailable'}
@@ -39,8 +42,14 @@ export async function request<T>(action:string,body:object={},signal?:AbortSigna
   return data
 }
 export const initialOptions:SearchOptions={source:'all',quality:'any'}
+export async function localMedia(action:'studioPlay'|'studioCover',session:string,file:string){
+  const response=await fetch('/api/'+action,{method:'POST',headers:{'Content-Type':'application/json','X-Needle':secret},
+    body:JSON.stringify({session,file})})
+  if(!response.ok)throw new Error((await response.json()).error||'Could not open the local file.')
+  return response.blob()
+}
 export function trackInfo(s:Song){
-  return {title:s.title,artist:s.artist,album:s.album||'',channel:s.channel}
+  return {title:s.title,artist:s.artist,album:s.album||'',channel:s.channel,durationSeconds:s.durationSeconds,language:s.language}
 }
 export function discover(s:Song,query:string,options:SearchOptions,broaden:boolean,aliases:string[],signal?:AbortSignal){
   return request<Discovery>('discover',{query:query.trim(),...options,broaden,track:{...trackInfo(s),aliases}},signal)
@@ -67,6 +76,7 @@ export function searchLinks(query:string,options=initialOptions){
     'Live Music Archive':archive('collection:etree',true),
     Etree:'https://www.etree.org/?'+new URLSearchParams({searchzz:q}),
     VGMdb:'https://vgmdb.net/search?'+new URLSearchParams({q}),
+    Discogs:'https://www.discogs.com/search/?'+new URLSearchParams({q,type:'release'}),
     MusicBrainz:'https://musicbrainz.org/search?'+new URLSearchParams({query:q,type:'recording'}),
     Google:'https://www.google.com/search?'+new URLSearchParams({q:q+' official free download'})
   }

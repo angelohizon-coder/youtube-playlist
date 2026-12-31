@@ -1,4 +1,4 @@
-# Needle
+# Needle 1.7.0
 
 Needle is a free Windows x64 playlist checker. Compare YouTube or YouTube Music tracks with your music filenames on this PC. The default scan works offline without a Google account, API key, Google Cloud project or payment card. Scans leave your files untouched. Optional conversion saves a separate file.
 
@@ -8,13 +8,38 @@ Double-click **dist/Needle/Needle.exe**. For another PC, extract **dist/Needle-W
 
 Choose **Try a sample** to see a fictional library. Sample scans do not enter history. **Quit Needle** stops the local server. If you close the browser, the server exits after about three minutes without a heartbeat once any active task finishes.
 
+## Organize an entire playlist
+
+**1.5 · Batch organization.** Open a real scan and select **Organize playlist**. Choose your local recordings and a separate destination. The queue includes tracks across all report pages. It checks all subfolders and preselects unique matches by artist and title or YouTube ID. A repeated file is selected once by default. Use **Review** to resolve ambiguous versions and **Edit tags** to change metadata. Choose **Organize selected** to write new copies.
+
+- **Pause**, **Resume** and **Stop** act between recordings. You can skip upcoming tracks, retry an individual error or retry every failure. The time estimate uses the speed of completed jobs. Keep the organizer open while it runs. Closing it discards pending selections and uncommitted edits.
+- **Preferences** saves the format, layout, optional ReplayGain tags, album year and naming template. Enable folder memory to reuse native selections after quitting. Use a pattern like `{album_artist}/{album}/{number} - {artist} - {title}`. The extension is automatic. Empty fields drop out of the path. **Preview name & tags** shows the final path before writing.
+- The report refreshes after exporting, including custom names and copies saved outside the scanned folder. Your originals and existing files stay intact. Repeated scans of the same tracks retain confirmed choices when the candidate set is unchanged.
+
+**1.6 · Identification and metadata.** Use **Analyze files** to read embedded tags, duration, codec, bitrate, sample rate and bit depth where available. This step also compares local audio fingerprints for possible duplicates and may take time on large libraries. It can change suggested matches. Check the updated queue before writing. **Files & quality** shows suspicious encodings and similar recordings side by side. Quality scores describe measured encoding properties. They cannot guarantee the quality of the original master. No duplicates are automatically deleted.
+
+- Local analysis works with [FFmpeg](https://ffmpeg.org/download.html). No account is required. Fingerprints stay in memory and are used only to suggest comparisons. Comparisons are bounded at 60,000 pairs or 500 suggestions per folder. Very short or silent tracks may have no usable fingerprint.
+- To identify an unknown file, choose **Review → All files**, select it, then expand **Identify recording & find album details**. Optional [AcoustID identification](https://acoustid.org/webservice) needs [Chromaprint](https://acoustid.org/chromaprint) (`fpcalc.exe` next to Needle.exe or FPCALC_PATH), an [application key](https://acoustid.org/new-application) and a [user key](https://acoustid.org/api-key). This sends the calculated fingerprint, duration and keys to AcoustID. The app does not store keys in the database. Review the suggested recording before using it.
+- **Fill missing tags** sends playlist artist and title to [MusicBrainz](https://musicbrainz.org/doc/MusicBrainz_API). Further requests use verified recording and album IDs. Optional **Save album covers** uses [Cover Art Archive](https://musicbrainz.org/doc/Cover_Art_Archive/API) and only saves `cover.jpg` inside a matching album folder. Conflicting releases and existing artwork are skipped.
+- For a specific release, use **Discogs** and enter its release ID or URL. For **VGMdb**, paste labeled metadata such as Album, Release Date, Composer and Catalog Number, one per line. The VGMdb import is local. Check provider results before saving. Third-party services can be blocked or unavailable.
+
+This application uses Discogs’ API but is not affiliated with, sponsored or endorsed by Discogs. ‘Discogs’ is a trademark of Zink Media, LLC. See the [Discogs API terms](https://support.discogs.com/hc/en-us/articles/360009334593-API-Terms-of-Use).
+
+**1.7 · Library dashboard.** The dashboard shows the matched share of the playlist and the latest analysis summary. Duplicate matches count toward coverage. Use **Preferences** for list, compact or grid view. Select **Play** in the organizer to listen to a local preview of up to 15 minutes or 24 MiB. The player creates a temporary browser-compatible preview and leaves the source unchanged. Analysis can display up to 250 local cover thumbnails.
+
+**Watch folder** checks a local report every 15 seconds for additions, removals and changes in its subfolders. Monitoring pauses while a dialog is open and stops when you leave the report. The refresh button runs a check immediately. This mode reuses the previously loaded playlist and does not start conversions or contact catalog services. For older reports without a saved folder, run a fresh local scan to enable monitoring.
+
 ## Scan for free without connecting Google
 
 1. In YouTube or YouTube Music, select the playlist rows you want and copy them. In **Paste list**, press Ctrl+V. Check the extracted titles before scanning. If your browser copies only the visible rows, paste in batches. Keep one track per line, preferably `Artist - Title`. You can also type titles or import a UTF-8 TXT, CSV or TSV file. A CSV needs a header such as `Artist,Title`.
 2. Choose **This PC** and **Browse folders**. Select a local folder or your existing [Google Drive for desktop](https://support.google.com/a/users/answer/13022292?hl=en) folder in File Explorer. Let Drive finish syncing. If you have no local folder, choose **Paste filenames** and provide one filename or path per line, including the extension. Needle only compares the names you provide and never opens pasted paths.
 3. Select **Scan library**. Needle checks the selected folder and every level of its subfolders. The report counts the subfolders visited, including empty ones. Select a drive-letter path. Network paths, junctions and symbolic links are excluded. The scanner stops if it cannot read a directory or finds no recognized media.
 
-When available, copied rows keep the artist, album and a clean YouTube video link. You can paste tab-separated artist, title and album rows or append a tab and a YouTube video link to a track name. CSV and TSV imports also recognize Album, Album Artist, Track Number, Disc Number, Date or Year, Genre, Composer, Channel, Video ID and YouTube URL. Use a separate Title column when Track contains a number.
+Drop a TXT, CSV or TSV playlist on the scanner to load it. Dropping media files or a folder extracts filenames for comparison. Use **Browse folders** or **Choose recordings** to grant access to recordings for playback and organization.
+
+When available, copied rows keep the artist, album and a clean YouTube video link. You can paste tab-separated artist, title and album rows or append a tab and a YouTube video link to a track name. CSV and TSV imports recognize Album, Album Artist, Track Number, Disc Number, Date or Year, Genre, Composer, Channel, Video ID, YouTube URL, Duration, Language, ISRC, credits and MusicBrainz IDs. Use a separate Title column when Track contains a number.
+
+Needle can suggest Japanese kana and Korean Hangul readings, bilingual titles and Mandarin pinyin when Windows ICU is available and the title or Language column identifies Chinese. Automatic readings are approximate. Supply aliases for unusual spellings and kanji readings. When duration is available, conflicting lengths prompt review. Optional search retries can send alternate titles, artists, aliases and albums to the selected services.
 
 **YouTube link** can also try up to 20 public or unlisted playlists separated by spaces or new lines. This sends playlist IDs to YouTube to read public page metadata, without an API key, sign-in or cookies. It does not download audio or video. YouTube may block requests, hide items or change the page format. If a page cannot be read completely, use **Paste list**. For private playlists, copy rows from the browser where you can already see them. You can keep your playlists and Drive folders private.
 
@@ -75,6 +100,8 @@ The database is stored at `%LOCALAPPDATA%\Needle\library.sqlite`. Google credent
 
 Scans do not contact release sites. Only explicit searches send terms and relevant filters to the selected services. Broadening can also use artist aliases, alternate titles, channel or show names and album titles. Multi-source searches use Openverse for the first phrase only to conserve the anonymous search allowance. Opening a tracklist sends the album identifier to MusicBrainz. Optional album tagging sends the playlist or selected recording's artist and title to MusicBrainz. Catalog requests exclude Google tokens, library paths, embedded file tags and files. YouTube text search uses a public page by default. Only the connected search option uses your Google account for a video search. Catalog responses are cached in memory. Saved searches and aliases stay in the local database until you remove them, clear history or reconnect an account. Conversion reads the selected or matched file locally.
 
+The organizer stores its preferences and the paths of exported copies locally. Remembered organizer folders are protected by Windows DPAPI. Clear history also removes these settings, recorded paths and active folder grants. Files you created remain on disk.
+
 ## Build and verify from source
 
 Use PowerShell on Windows x64 with Node.js 26, npm, CPython 3.12 x64 with Tcl/Tk, and the Windows .NET Framework 4 compiler. The browser test uses a local installation of Chrome. The Python backend uses only the standard library.
@@ -87,6 +114,8 @@ python -m unittest discover -s tests
 npm.cmd run build
 python -B -I tools/package.py
 npm.cmd run test:browser
+# With a trusted ffmpeg.exe beside dist/Needle/Needle.exe or in NEEDLE_TEST_FFMPEG
+npm.cmd run test:studio
 ```
 
 If Python is outside PATH, substitute its full executable path using PowerShell's call operator. Set NEEDLE_TEST_FFMPEG to the full path of a trusted ffmpeg.exe before running the Python suite to test synthetic silent videos, codec preservation and tag readback. The included app icon can be rebuilt from the vector source with `node tools/icon.mjs`. Close the launcher before rebuilding. Build outputs are in dist. The test launcher writes to an isolated test database and uses synthetic files, simulated catalog responses and network failures.

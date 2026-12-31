@@ -17,7 +17,7 @@ _ID = re.compile(r"[A-Za-z0-9_-]{11}")
 _HOSTS = {"youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com"}
 _LINK = re.compile(r"://|^//|(?:^|\s)(?:www\.|(?:music\.|m\.)?youtube\.com\b|youtu\.be\b|"
                    r"[\w.-]+\.[a-z]{2,}/|file:|data:|javascript:|magnet:)|[a-z]:[\\/]", re.I)
-_BLOCK = re.compile(r'consentBump(?:V2)?Renderer|<form\b[^>]*consent\.(?:google|youtube)\.com/'
+_BLOCK = re.compile(r'"consentBump(?:V2)?Renderer"\s*:|<form\b[^>]*consent\.(?:google|youtube)\.com/'
                     r'|class=["\x27]g-recaptcha|<title>Before you continue', re.I)
 _FALLBACK = "Paste a YouTube or YouTube Music video link instead."
 
@@ -67,7 +67,7 @@ def _video(item):
     if (not title or len(title) > 512 or len(channel) > 512 or
             title.casefold().strip("[]") in ("private video", "deleted video", "unavailable video")):
         return None
-    return dict(videoId=vid, title=title, channel=channel)
+    return dict(videoId=vid, title=title, channel=channel, **public_playlist.duration(item))
 
 
 def _results(query):
@@ -84,20 +84,26 @@ def _results(query):
         raise ValueError
     # Only primary search rows are relevant. Ignore ads, embedded playlists,
     # recommendations, secondary columns, thumbnails and navigation URLs.
-    primary = data["contents"]["twoColumnSearchResultsRenderer"]["primaryContents"]
+    contents = data["contents"]
+    layout = contents.get("twoColumnSearchResultsRenderer") or contents["singleColumnSearchResultsRenderer"]
+    primary = layout.get("primaryContents", layout)
     sections = primary["sectionListRenderer"]["contents"]
+    if not isinstance(sections, list):
+        raise ValueError
     rows = {}
     for section in sections:
-        for item in section.get("itemSectionRenderer", {}).get("contents", []):
-            video = item.get("videoRenderer")
+        for item in section.get("itemSectionRenderer", {}).get("contents", [section]):
+            container = item.get("richItemRenderer", {}).get("content", item)
+            video = container.get("videoRenderer") or container.get("videoWithContextRenderer")
             if isinstance(video, dict):
-                row = _video(video)
+                try:
+                    row = _video(video)
+                except (AttributeError, KeyError, TypeError):
+                    continue
                 if row:
                     rows.setdefault(row["videoId"], row)
             if len(rows) >= 30:
-                break
-        if len(rows) >= 30:
-            break
+                return rows.values()
     return rows.values()
 
 
@@ -131,15 +137,20 @@ def _rank(row, target, original_id, artists, titles):
     if not credit and channel in artists:
         credit = channel
         row["artist"] = row["channel"]
-    if row["videoId"] == original_id:
-        return 100, "This is the playlist's YouTube video ID."
     title = keywords.normalize(found["base"])
+    if keywords.duration_match(target, row) is False:
+        return 25, "The recording length differs. Check whether this is a clip or another version."
     if keywords.normalize(found["edition"]) != keywords.normalize(target["edition"]):
         return 5, "Different or missing recording version. Check for a cover, live version or remix."
-    same_artist = credit in artists
+    if row["videoId"] == original_id:
+        return 100, "This is the playlist's YouTube video ID."
+    same_artist = credit in artists or any(keywords.normalize(name) in artists
+                                           for name in keywords.alternate_titles(found["artist"]))
     topic = channel == credit + " topic"
-    if title in titles:
+    if title in titles or any(keywords.normalize(name) in titles for name in keywords.alternate_titles(found["base"])):
         if same_artist:
+            if title != keywords.normalize(target["base"]) or credit != keywords.normalize(target["artist"]):
+                return 83, "Alternative title or artist spelling. Check the recording."
             if topic:
                 return 98, "Title, artist and version match the artist’s Topic channel."
             if channel in artists or channel in (credit + " official", credit + "vevo"):
@@ -153,11 +164,12 @@ def _rank(row, target, original_id, artists, titles):
     return 15 if same_artist else 0, "Check the artist and title."
 
 
-def find(track: dict, query: str, account=None) -> list[dict]:
+def find(track: dict, query: str, account=None, *, auto_fallback=False) -> list[dict]:
     """Handle IDs offline. Only a deliberate account search can request a token."""
     if not isinstance(track, dict) or not isinstance(query, str):
         raise ValueError("Choose a track and enter search terms or a YouTube link.")
     fields = {key: _field(track, key) for key in ("title", "artist", "channel")}
+    duration = keywords.duration_seconds(track.get("durationSeconds"))
     original = track.get("videoId")
     if not isinstance(original, str) or not _ID.fullmatch(original):
         original = ""
@@ -165,10 +177,17 @@ def find(track: dict, query: str, account=None) -> list[dict]:
     vid = video_id(query) if query else original
     if vid:
         if vid == original:
+            if duration:
+                fields["durationSeconds"] = duration
             return [dict(fields, videoId=vid, level="strong", reason="This is the playlist's YouTube video ID.")]
         return [dict(fields, videoId=vid, channel="", level="possible",
                      reason="Pasted link. Check the track details. The video was not opened.")]
-    target = keywords.describe(fields)
+    aliases = track.get("artistAliases", [])
+    if not isinstance(aliases, list) or len(aliases) > 8 or any(
+            not isinstance(name, str) or len(name) > 128 for name in aliases):
+        raise ValueError("Use up to eight artist aliases of at most 128 characters each.")
+    fields.update(durationSeconds=duration, album=_field(track, "album"), language=_field(track, "language"))
+    target = keywords.describe(fields, aliases)
     if not query and target["variants"]:
         query = target["variants"][0]
     if not query or len(query) > 512 or _LINK.search(query):
@@ -182,12 +201,30 @@ def find(track: dict, query: str, account=None) -> list[dict]:
             raise ValueError("Could not reach YouTube. " + _FALLBACK) from None
         except (ValueError, TypeError, KeyError, AttributeError, RecursionError):
             raise ValueError("YouTube did not provide readable search results. " + _FALLBACK) from None
-    artists = _spellings(target["artist"])
+    artists = _spellings(target["artist"], *keywords.alternate_titles(target["artist"]), *aliases)
     titles = _spellings(target["base"], *keywords.alternate_titles(target["base"]))
-    ranked = []
-    for row in videos:
-        score, reason = _rank(row, target, original, artists, titles)
-        row.update(level="strong" if score >= 90 else "possible" if score >= 50 else "weak", reason=reason)
-        ranked.append((score, row))
+    rows = {}
+
+    def collect(items, fallback=""):
+        for row in items:
+            if row["videoId"] in rows:
+                continue
+            score, reason = _rank(row, target, original, artists, titles)
+            row.update(level="strong" if score >= 90 else "possible" if score >= 50 else "weak", reason=reason)
+            if fallback:
+                row["fallbackQuery"] = fallback
+            rows[row["videoId"]] = (score, row)
+
+    collect(videos)
+    if auto_fallback is True and account is None and not any(score >= 50 for score, _ in rows.values()):
+        alternate = next((term for term in keywords.alternatives(target, query, aliases)
+                          if not _LINK.search(term)), None)
+        if alternate:
+            try:
+                collect(_results(alternate), alternate)
+            except (OSError, HTTPException, ValueError, TypeError, KeyError, AttributeError, RecursionError):
+                if not rows:
+                    raise ValueError("YouTube could not return the alternate search. " + _FALLBACK) from None
+    ranked = list(rows.values())
     ranked.sort(key=lambda entry: -entry[0])
     return [row for _, row in ranked[:12]]

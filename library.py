@@ -13,6 +13,7 @@ from ctypes import wintypes
 from pathlib import Path
 
 import discovery
+import conversion
 import google_api
 import keywords
 import matcher
@@ -99,7 +100,9 @@ _COLUMN_NAMES = {
 }
 _LINK_COLUMNS = ('videoid', 'youtube', 'youtubeurl', 'youtubemusic', 'youtubemusicurl', 'videourl', 'url')
 _TAG_COLUMNS = ('track', 'tracknumber', 'disc', 'discnumber', 'date', 'releasedate', 'year',
-                'albumartist', 'composer', 'genre')
+                'albumartist', 'composer', 'genre', 'language', 'isrc', 'publisher', 'lyricist', 'performer',
+                'conductor', 'arranger', 'producer', 'catalognumber', 'musicbrainzrecordingid',
+                'musicbrainzreleaseid', 'musicbrainztrackid', 'musicbrainzalbumid')
 _LINK_FIELD = re.compile(r"(?:[a-z]+://|(?:www\.|music\.|m\.)?youtube\.com/|youtu\.be/)", re.I)
 
 
@@ -141,6 +144,8 @@ def _import_track(values, number):
         raise ValueError(f"Conflicting YouTube video IDs on row {number}.")
     # Preserve the exact legacy track shape when no optional metadata is present.
     tags = music_metadata.valid_fields({key: values[key] for key in _TAG_COLUMNS if values.get(key)})
+    if duration := keywords.duration_seconds(values.get('durationseconds') or values.get('duration') or values.get('length')):
+        tags['durationSeconds'] = duration
     if album:
         tags['album'] = album
     return dict(artist=artist, title=title, channel=channel, videoId=next(iter(videos), ""),
@@ -233,6 +238,8 @@ class Library:
                 created INTEGER, name TEXT, summary TEXT, payload TEXT);
             CREATE TABLE IF NOT EXISTS decisions (key TEXT PRIMARY KEY, pick TEXT);
             CREATE TABLE IF NOT EXISTS searches (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS organized (report INTEGER, position INTEGER, path TEXT,
+                size INTEGER, modified INTEGER, PRIMARY KEY(report,position));
             """)
         self.prune()
 
@@ -248,6 +255,7 @@ class Library:
                         (SELECT id FROM reports ORDER BY id DESC LIMIT 10)""",
                        (cutoff,))
             db.execute("DELETE FROM settings WHERE key='form' AND NOT EXISTS(SELECT 1 FROM reports)")
+            db.execute("DELETE FROM organized WHERE report NOT IN (SELECT id FROM reports)")
 
     def setting(self, key, fallback=None):
         with closing(self.db()) as db:
@@ -279,11 +287,12 @@ class Library:
 
     @staticmethod
     def _clear_reports(db):
+        db.execute("DELETE FROM organized")
         db.execute("DELETE FROM reports")
         db.execute("DELETE FROM decisions")
         db.execute("DELETE FROM searches")
         discovery.clear_cache()
-        db.execute("DELETE FROM settings WHERE key='form'")
+        db.execute("DELETE FROM settings WHERE key IN ('form','studioPrefs','studioFolders')")
 
     def clear(self, disconnect):
         with closing(self.db()) as db:
@@ -378,6 +387,8 @@ class Library:
         info = dict(name=name, created=int(time.time()), fileCount=len(files), demo=demo, rows=rows)
         if isinstance(files, MediaFiles):
             info["subfolderCount"] = files.subfolder_count
+            if form.get("library") == "local":
+                info["localFolder"] = form["folder"]
         if demo:
             return self.with_searches(info, searches)
         with closing(self.db()) as db:
@@ -412,6 +423,85 @@ class Library:
                            candidates=[f for f in row['candidates'] if f['id'] == pick])
         return report
 
+    def record_copy(self, report_id, position, path):
+        """Record only paths returned by a successful local export."""
+        path = Path(path)
+        stat = path.stat()
+        with closing(self.db()) as db:
+            db.execute("INSERT OR REPLACE INTO organized VALUES (?,?,?,?,?)",
+                       (report_id, position, str(path), stat.st_size, stat.st_mtime_ns))
+
+    @staticmethod
+    def _include_copies(db, result, report_id):
+        extra = set()
+        for i, name, size, modified in db.execute(
+                "SELECT position,path,size,modified FROM organized WHERE report=?", (report_id,)):
+            path = Path(name)
+            try:
+                if not conversion._local(path) or not path.is_file():
+                    continue
+                stat = path.stat()
+                if (stat.st_size, stat.st_mtime_ns) != (size, modified):
+                    continue
+            except OSError:
+                continue
+            if not 0 <= i < len(result["rows"]):
+                continue
+            row = result["rows"][i]
+            row["organizedPath"] = name
+            if not result.get("localFolder") or not path.is_relative_to(result["localFolder"]):
+                extra.add(path)
+            if row["status"] in ("missing", "review"):
+                row.update(status="found", reason="Needle verified the organized copy on this PC.",
+                           candidates=[dict(id=digest(name.casefold()), path=name, name=path.name, url="")])
+                row.pop("manual", None)
+        result["fileCount"] += len(extra)
+
+    def refresh(self, report_id, previous=None):
+        """Refresh only the local inventory. Never refetch a playlist or open pasted paths."""
+        with closing(self.db()) as db:
+            stored = db.execute("SELECT payload FROM reports WHERE id=?", (report_id,)).fetchone()
+            if not stored:
+                raise ValueError("Reopen a recent scan or start a new one.")
+            report = json.loads(stored[0])
+            folder = report.get("localFolder")
+            if not folder:
+                return dict(report=self.report(report_id))
+            root = Path(folder)
+            if not conversion._local(root):
+                raise ValueError("Select a local folder without links or junctions.")
+            files = local_files(folder)
+            stamps = []
+            for file in files:
+                stat = Path(file["path"]).stat()
+                stamps.append((file["path"], stat.st_size, stat.st_mtime_ns))
+            # A custom export destination can be outside the watched tree.
+            for name, in db.execute("SELECT path FROM organized WHERE report=? ORDER BY position", (report_id,)):
+                path = Path(name)
+                if path.is_relative_to(root):
+                    continue
+                try:
+                    if conversion._local(path) and path.is_file():
+                        stat = path.stat()
+                        stamps.append((name, stat.st_size, stat.st_mtime_ns))
+                except OSError:
+                    continue
+            signature = digest(files.subfolder_count, stamps)
+            if signature == previous:
+                return dict(signature=signature)
+            tracks = [{k: v for k, v in row.items() if k not in ("status", "reason", "candidates", "key")}
+                      for row in report["rows"]]
+            preferences = self.preferences()
+            matches = matcher.match_tracks(
+                (dict(t, artistAliases=_search_fields(t, preferences)["aliases"]) for t in tracks), files)
+            rows = []
+            for track, match in zip(tracks, matches, strict=True):
+                key = digest("local", folder, track, sorted(c["id"] for c in match["candidates"]))
+                rows.append(dict(**track, **match, key=key))
+            report.update(rows=rows, fileCount=len(files), subfolderCount=files.subfolder_count)
+            db.execute("UPDATE reports SET payload=? WHERE id=?", (json.dumps(report), report_id))
+        return dict(signature=signature, report=self.report(report_id))
+
     def report(self, report_id, decision=None):
         self.prune()
         with closing(self.db()) as db:
@@ -437,6 +527,7 @@ class Library:
                     other = self.apply(json.loads(payload), choices)
                     db.execute("UPDATE reports SET summary=? WHERE id=?", (self.summary(other), other_id))
             result = self.apply(report, choices)
+            self._include_copies(db, result, report_id)
             result['id'] = report_id
             db.execute("UPDATE reports SET summary=? WHERE id=?", (self.summary(result), report_id))
         preferences = self.preferences()

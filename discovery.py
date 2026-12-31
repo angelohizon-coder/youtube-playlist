@@ -36,8 +36,13 @@ def artist_aliases(values):
 def track_info(raw):
     if not isinstance(raw, dict):
         raise ValueError("Choose a track to search for.")
-    return {key: terms(raw.get(key, ""), allow_empty=key != "title")
-            for key in ("title", "artist", "channel", "album")}
+    track = {key: terms(raw.get(key, ""), allow_empty=key != "title")
+             for key in ("title", "artist", "channel", "album")}
+    if duration := keywords.duration_seconds(raw.get("durationSeconds")):
+        track["durationSeconds"] = duration
+    if raw.get("language"):
+        track["language"] = terms(raw["language"])
+    return track
 
 
 def _parallel(jobs):
@@ -146,8 +151,12 @@ def _rank(item, source, meta, artists, titles, albums):
             return 52, "The listing mentions this title. Check the artist and version."
         return 22 if artist else 10, "Only some search terms appear in the listing."
 
-    artist = credit in artists
-    song = actual in titles or alias
+    artist = credit in artists or any(keywords.normalize(name) in artists
+                                     for name in keywords.alternate_titles(item.get("artist", "")))
+    song = actual in titles or alias or any(keywords.normalize(name) in titles
+                                            for name in keywords.alternate_titles(base))
+    if song and keywords.duration_match(meta, item) is False:
+        return 43, "The title matches but the recording length differs."
     if artist and song and not version_ok:
         return 56, "Artist and base title match, but the recording version differs or is missing."
     if artist and song:
@@ -166,7 +175,7 @@ def _rank(item, source, meta, artists, titles, albums):
 
 
 def _analyze(rows, meta, aliases):
-    artists = _spellings(meta["artist"], *aliases)
+    artists = _spellings(meta["artist"], *keywords.alternate_titles(meta["artist"]), *aliases)
     titles = _spellings(meta["base"], *keywords.alternate_titles(meta["base"]))
     albums = _spellings(meta["album"])
     verified = set()
@@ -210,6 +219,8 @@ def _analyze(rows, meta, aliases):
         result = groups[key]
         if score > result["score"]:
             result.update(score=score, reason=reason)
+        if score == result["score"] and (duration := keywords.duration_seconds(item.get("durationSeconds"))):
+            result["durationSeconds"] = duration
         if link not in result["links"]:
             result["links"].append(link)
     ordered = sorted(groups.values(), key=lambda row: -row["score"])[:60]
@@ -249,22 +260,16 @@ def discover(body):
 
     fetch(query)
     results, extra = _analyze(rows, meta, aliases)
-    if body.get("broaden") is True:
-        # Limit network requests even for tracks with many aliases or editions.
-        # Include a phonetic spelling before spending both attempts on show tags.
-        primary = variants[:1]
-        phonetic = [keywords.romanize(v) for v in primary if keywords.romanize(v) != v]
-        custom = [f"{alias} {meta['title']}"[:512] for alias in aliases[:1]]
-        choices = list(dict.fromkeys([*custom, *extra, *primary, *phonetic, *variants]))
-        tried = {keywords.normalize(query)}
-        for phrase in choices:
-            normalized = keywords.normalize(phrase)
+    broaden = body.get("broaden") is True
+    if broaden or body.get("autoFallback") is True:
+        # Keep automatic alternatives within the same provider selection.
+        # Never retry a failed provider or fan out after a good match.
+        for phrase in keywords.alternatives(meta, query, aliases, extra):
             if len(searched) >= 3 or len(errors) == len(selected):
                 break
-            if not normalized or normalized in tried:
-                continue
-            tried.add(normalized)
+            if not broaden and results and results[0]["level"] != "weak":
+                break
             fetch(phrase)
-        results, extra = _analyze(rows, meta, aliases)
+            results, extra = _analyze(rows, meta, aliases)
     return dict(results=results, errors=list(errors.values()), searched=searched,
                 variants=list(dict.fromkeys([*variants, *extra])))

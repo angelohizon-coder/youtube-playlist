@@ -115,7 +115,7 @@ try{
  await page.getByLabel('Audio quality').selectOption('lossless')
  const manual=page.locator('.manualLinks')
  await shot('free-sources')
- assert.equal(await manual.getByRole('link').count(),13)
+ assert.equal(await manual.getByRole('link').count(),14)
  assert.equal(await page.getByText(/iTunes|Bandcamp/).count(),0)
  const manualURL=async name=>new URL(await manual.getByRole('link',{name,exact:true}).getAttribute('href'))
  const href=new URL(await manual.getByRole('link',{name:'Nyaa'}).getAttribute('href'))
@@ -257,7 +257,8 @@ try{
  await page.getByText('Saved M4A · AAC source').waitFor()
  assert.deepEqual(youtube,['Offline','Ambiguous','Aki Origami'])
  assert.deepEqual(organizers,[{track:{title:'Origami',artist:'Aki',channel:'Aki - Topic',videoId:'abcdef12345',album:''},
-    format:'best',source:'folder',enrich:true}])
+    format:'best',source:'folder',enrich:true,report:organizers[0].report,row:organizers[0].row}])
+ assert(organizers[0].report>0&&organizers[0].row.length===64)
  assert.equal(await page.getByLabel('Local source').inputValue(),'reuse')
  await shot('organized')
  await page.getByLabel('Save audio as').selectOption('flac')

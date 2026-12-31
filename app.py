@@ -13,9 +13,11 @@ from pathlib import Path
 
 import conversion
 import discovery
+import enrichment
 import google_api
 import organizer
 import releases
+import studio
 import youtube_search
 from library import Library
 
@@ -39,6 +41,7 @@ def choose_folder():
 class AppServer(ThreadingHTTPServer):
     def __init__(self, home):
         self.lib = Library(home)
+        self.studio = studio.Studio(self.lib)
         self.organizer = organizer.Organizer()
         self.secret = secrets.token_urlsafe(32)
         self.last_use = time.monotonic()
@@ -60,16 +63,44 @@ class AppServer(ThreadingHTTPServer):
             self.lib.set('dark', body.get('dark') is True)
             return {}
         if action == 'folder':
-            return {'folder': choose_folder()}
+            folder = choose_folder()
+            if folder:
+                self.studio.grant(folder)
+            return {'folder': folder}
+        if action == 'refresh' or action.startswith('studio'):
+            if action in ('studioOpen', 'studioChoose', 'refresh'):
+                if type(body.get('id')) is not int or not 0 < body['id'] < 2**63:
+                    raise ValueError('Open an existing scan first.')
+            if action == 'refresh':
+                return self.lib.refresh(body['id'], body.get('signature'))
+            return self.studio.run(action, body)
         if action == 'youtubeSearch':
             track = organizer.track_info(body.get('track'))
             account = self.lib.token if body.get('account') is True else None
-            return youtube_search.find(track, body.get('query', ''), account)
+            track['artistAliases'] = discovery.artist_aliases(body.get('aliases', []))
+            return youtube_search.find(track, body.get('query', ''), account,
+                                       auto_fallback=body.get('autoFallback') is True)
         if action == 'audioInfo':
             info = self.organizer.info(organizer.track_info(body.get('track')))
             return dict(info, connected=bool(self.lib.setting('auth')))
         if action == 'organize':
-            return self.organizer.save(body)
+            position = None
+            if 'report' in body:
+                report_id = body['report']
+                if type(report_id) is not int or not 0 < report_id < 2**63:
+                    raise ValueError('Choose an existing scan.')
+                report = self.lib.report(report_id)
+                position = next((i for i, row in enumerate(report["rows"]) if row["key"] == body.get("row")), None)
+                if position is None:
+                    raise ValueError('The track has changed. Reopen the report.')
+                body = {k: v for k, v in body.items() if k not in ('row', 'report')}
+            saved = self.organizer.save(body)
+            if position is not None and saved.get('path'):
+                try:
+                    self.lib.record_copy(report_id, position, saved['path'])
+                except (OSError, sqlite3.Error):
+                    saved['warning'] = 'Saved the copy. Rescan the destination to update this report.'
+            return saved
         if action == 'convert':
             if set(body) != {'format'} or body['format'] not in ('mp3', 'flac'):
                 raise ValueError("Choose MP3 or FLAC and select your file in Windows.")
@@ -77,10 +108,15 @@ class AppServer(ThreadingHTTPServer):
         if action == 'connect':
             result = self.lib.connect(body['config'], body['drive'] is True)
             self.organizer = organizer.Organizer()
+            self.studio = studio.Studio(self.lib)
+            enrichment.clear_cache()
             return result
         if action == 'clear':
             self.organizer = organizer.Organizer()
-            return self.lib.clear(body.get('disconnect') is True)
+            result = self.lib.clear(body.get('disconnect') is True)
+            self.studio = studio.Studio(self.lib)
+            enrichment.clear_cache()
+            return result
         if action == 'playlists':
             return google_api.playlists(self.lib.token())
         if action == 'scan':
@@ -120,7 +156,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header('X-Content-Type-Options', 'nosniff')
         self.send_header('Referrer-Policy', 'no-referrer')
         self.send_header('Content-Security-Policy',
-            "default-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; "
+            "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob:; media-src 'self' blob:; object-src 'none'; "
             "base-uri 'none'; form-action 'none'; frame-ancestors 'none'; connect-src 'self'")
         self.end_headers()
         try:
@@ -160,7 +196,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.respond(200, {})
             # Discovery has its own per-source concurrency limits and never
             # touches the library. A slow provider must not lock local scans.
-            if action in ('discover', 'tracklist') or (action == 'youtubeSearch' and body.get('account') is not True):
+            if action in ('discover', 'tracklist', 'studioConfig') or (action == 'youtubeSearch' and body.get('account') is not True):
                 return self.respond(200, app.run(action, body))
             if not app.busy.acquire(blocking=False):
                 return self.respond(409, {'error': 'Another task is running. Try again when it finishes.'})
@@ -169,6 +205,8 @@ class Handler(BaseHTTPRequestHandler):
             finally:
                 app.last_use = time.monotonic()
                 app.busy.release()
+            if action in ('studioPlay', 'studioCover'):
+                return self.respond(200, *result)
             self.respond(200, result)
         except (ValueError, csv.Error) as exc:
             self.respond(400, {'error': str(exc)})

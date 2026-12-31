@@ -27,6 +27,8 @@ function Sources({options,change,disabled}:{options:SearchOptions;change:(o:Sear
     <option value="any">All audio</option><option value="lossless">Lossless</option><option value="lossy">Lossy</option>
    </select>
   </label>}
+  <label className="check fallback"><input type="checkbox" disabled={disabled} checked={!!options.autoFallback}
+    onChange={e=>change({...options,autoFallback:e.target.checked})}/>Automatically retry weak searches with alternate titles, artists, aliases or albums</label>
  </div>
 }
 
@@ -38,7 +40,7 @@ function destinations({source}:SearchOptions){
 const linkGroups = [
   ['Free music',['Internet Archive','Openverse','Free Music Archive','Jamendo','SoundCloud','Wikimedia Commons']],
   ['Torrents',['Nyaa','Archive torrents','Live Music Archive','Etree']],
-  ['More searches',['VGMdb','MusicBrainz','Google']]
+  ['More searches',['VGMdb','Discogs','MusicBrainz','Google']]
 ] as const
 
 function BrowserLinks({links}:{links:ReturnType<typeof searchLinks>}){

@@ -6,17 +6,20 @@ import secrets
 import catalogs
 import conversion
 import discovery
+import keywords
 from library import local_files
 import matcher
 import music_metadata
 
 
-_EXTRA = ("album_artist", "track", "disc", "date", "genre", "composer")
+_EXTRA = music_metadata.EDITABLE - {"title", "artist", "album"}
 _VIDEO = re.compile(r"[A-Za-z0-9_-]{11}")
 
 
 def track_info(raw):
     track = discovery.track_info(raw)
+    if duration := keywords.duration_seconds(raw.get("durationSeconds")):
+        track["durationSeconds"] = duration
     for key in _EXTRA:
         if key in raw:
             track[key] = discovery.terms(raw[key], allow_empty=True)

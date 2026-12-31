@@ -47,6 +47,13 @@ def continuation(rows):
 
 
 class PublicPlaylistTests(unittest.TestCase):
+    def test_public_playlist_keeps_known_durations_without_video_requests(self):
+        self.respond(page([track(lengthSeconds="180"), track(2, lengthText={"simpleText": "2:34"}),
+                           track(3, lengthText={"simpleText": "LIVE"})], 3))
+        items = public.playlist("PL-test")
+        self.assertEqual([row.get("durationSeconds") for row in items], [180, 154, None])
+        self.open.assert_called_once()
+
     def setUp(self):
         self.open = self.enterContext(patch.object(public, "build_opener")).return_value.open
 

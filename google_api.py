@@ -14,6 +14,8 @@ from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
+import keywords
+
 from media import EXTENSIONS, MediaFiles
 
 
@@ -283,7 +285,7 @@ def drive_files(token: str, folder: str) -> MediaFiles:
         children = _items(
             _DRIVE, token, "files", **corpus, q=f"trashed = false and ({parents})",
             supportsAllDrives="true", spaces="drive", pageSize=1000,
-            fields="nextPageToken,incompleteSearch,files(id,name,mimeType,parents,trashed)",
+            fields="nextPageToken,incompleteSearch,files(id,name,mimeType,parents,trashed,videoMediaMetadata(durationMillis))",
         )
         files.subfolder_count += len(batch) - int(root["id"] in batch)
         for item in children:
@@ -300,6 +302,11 @@ def drive_files(token: str, folder: str) -> MediaFiles:
                 pending.append((file_id, path))
             elif not mime.startswith("application/vnd.google-apps.") and (
                     mime.startswith(("audio/", "video/")) or name.lower().endswith(EXTENSIONS)):
-                files.append({"id": file_id, "name": name, "path": path,
-                              "url": f"https://drive.google.com/file/d/{file_id}/view"})
+                entry = {"id": file_id, "name": name, "path": path,
+                         "url": f"https://drive.google.com/file/d/{file_id}/view"}
+                metadata = item.get("videoMediaMetadata") or {}
+                millis = str(metadata.get("durationMillis", "")) if isinstance(metadata, dict) else ""
+                if re.fullmatch(r"[0-9]{1,10}", millis) and (seconds := keywords.duration_seconds(int(millis) / 1000)):
+                    entry["durationSeconds"] = seconds
+                files.append(entry)
     return files
