@@ -51,11 +51,8 @@ export function Results({report,back,select,refreshed}:{report:Report;back:()=>v
    <div className="tablehead row between">
     <h2>{filter==='all'?'All tracks':filter==='missing'?'Missing tracks':labels[filter]}</h2>
     <div className="field"><Search/><input type="search" aria-label="Filter tracks" placeholder="Search tracks or artists" value={search} onChange={e=>{setPage(0);setSearch(e.target.value)}}/></div>
+    {filter==='missing'&&!!missing.length&&<button className="outline" onClick={()=>setBatch(true)}><Search/>Search missing tracks</button>}
    </div>
-   {filter==='missing'&&!!missing.length&&<div className="row between note batchNote">
-    <p className="hint">Search for free music, torrent listings or album information. Choose one track or several together.</p>
-    <button className="outline" onClick={()=>setBatch(true)}><Search/>Search missing tracks</button>
-   </div>}
    {!rows.length&&<div className="empty"><Search/>{needle?'No tracks match this search.':'No tracks in this category.'}<button className="text" onClick={()=>{setSearch('');change('all')}}>Show all</button></div>}
    <div className="resultTracks">{visible.map((s,i)=>{
     const discovery=searches[searchKey(s)]
@@ -68,7 +65,6 @@ export function Results({report,back,select,refreshed}:{report:Report;back:()=>v
      </div></div>
      <span className={'tag '+s.status}><i/>{s.status==='duplicate'?'Duplicate':labels[s.status]}</span>
      <div className="trackActions">
-     {s.status==='missing'&&<a href={s.search} {...external} title={'Search Nyaa for '+s.query}>Nyaa<ArrowUpRight/></a>}
      <button className={s.status==='missing'?'outline tinted':'outline'} onClick={()=>select({...s,discovery})}>
       {s.status==='missing'?<><Search/>Find releases</>:<>{s.status==='review'?'Compare files':'View details'}<ChevronRight/></>}
      </button></div>

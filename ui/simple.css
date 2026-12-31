@@ -1,0 +1,102 @@
+.srOnly{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;margin:-1px}
+header .wrap{display:grid;grid-template-columns:1fr auto 1fr;height:68px}
+header .brand{justify-self:start;font-size:24px}
+header .tools{justify-self:end}
+header nav{display:flex;align-self:stretch;gap:24px}
+header nav button{padding:3px 6px 0;border-bottom:3px solid transparent;color:var(--dim)}
+header nav button:hover,header nav button[aria-pressed=true]{color:var(--ink)}
+header nav button[aria-pressed=true]{border-color:var(--accent)}
+.workspace{max-width:650px;padding-top:clamp(24px,7vh,76px)}
+.workspace>.card{padding:28px 38px 34px}
+.workspace footer{margin:0 6px;padding-top:10px}
+.singleHead,.sourceHead{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.singleHead{margin-bottom:24px}
+.singleHead h1{font-size:36px}
+.singleHead p{margin-top:7px;letter-spacing:-.01em}
+.singleHead .record{position:static;width:30%;margin-right:-3%}
+.linkField>svg{position:absolute;width:22px;height:22px;left:14px;pointer-events:none}
+.linkField #songLink{padding:12px 46px}
+.linkField button{position:absolute;right:5px;color:var(--dim)}
+.single .hint{margin-top:7px}
+.formatChoice{padding:0;border:0;margin:24px 0 0;min-width:0}
+.formatChoice legend{font-size:14px;font-weight:600;padding:0 0 9px}
+.formatChoice>div{display:grid;gap:10px;grid-template-columns:1.35fr 1fr 1fr}
+.formatChoice label{position:relative;margin:0}
+.formatChoice input[type=radio]{position:absolute;inset:0;height:100%;opacity:0;cursor:pointer;margin:0}
+.formatChoice span{display:flex;align-items:center;justify-content:center;gap:7px;min-height:46px;border-radius:10px;border:1px solid var(--line);height:100%;text-align:center}
+.formatChoice span svg{width:16px;stroke-width:2.5}
+.formatChoice input:checked+span{color:var(--hot);border-color:var(--accent);background:var(--wash)}
+.formatChoice input:focus-visible+span{outline:3px solid var(--ring);outline-offset:3px}
+.formatChoice label:hover span{border-color:var(--accent)}
+.convertOptions,.folderMatch,.subActions{flex-wrap:wrap;gap:2px 16px}
+.convertOptions{margin-top:13px}
+.convertOptions .text,.subActions .text,.folderMatch .text{color:var(--hot)}
+.songFields{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:12px}
+.songFields label{margin:0;min-width:0}
+.songFields label:first-child{grid-column:1/-1}
+.songFields input{display:block;margin-top:6px}
+.doConvert,.toPlaylist{margin-top:22px;width:100%;min-height:48px}
+.folderMatch{display:flex;justify-content:center;margin-top:10px}
+.folderMatch details{color:var(--dim);font-size:13px;overflow-wrap:anywhere;width:100%;text-align:center}
+.folderMatch summary{cursor:pointer;padding:4px}
+.statusText{text-align:center}
+.savedAudio{padding:16px;margin-top:18px;background:var(--pale);border-radius:10px;overflow-wrap:anywhere}
+.savedAudio b{display:flex;align-items:center;gap:6px}
+.savedAudio p{margin:5px 0;font-size:14px}
+.savedAudio button{color:var(--hot)}
+
+.scan .sources{display:grid;grid-template-columns:100%;gap:20px;padding:0}
+.scan .source{padding:0}
+.sourceHead{flex-wrap:wrap;margin-bottom:11px}
+.sourceHead h2{font-size:17px;letter-spacing:-.02em}
+.sourceHead .toggle{margin:0;padding:3px;max-width:100%}
+.sourceHead .toggle button{min-height:32px;font-size:13px;padding:0 11px;gap:6px}
+.sourceHead .toggle svg{width:16px;height:16px}
+.scan .source>textarea{min-height:78px}
+.scan .subActions{margin-top:6px}
+.scan .actions{margin-top:20px;padding:22px 0 0;flex-wrap:wrap}
+.scan .actions .controls{margin-left:auto}
+.workspace .recent{margin-top:24px}
+.tablehead{flex-wrap:wrap}
+.tablehead h2{margin-right:auto}
+.tablehead .outline{font-size:13px;min-height:39px}
+.results .counts{gap:8px;margin-bottom:18px}
+.results .counts button{flex-direction:row;align-items:center;justify-content:space-between;padding:11px 13px;border-radius:10px}
+.results .counts strong{font-size:17px}
+@media(max-width:1000px){
+ .results .counts{grid-template-columns:repeat(3,1fr)}
+}
+@media(max-width:680px){
+ header .wrap{grid-template-columns:1fr auto;height:auto;row-gap:0;padding-top:7px}
+ header .brand{font-size:21px}
+ header nav{grid-column:1/-1;grid-row:2;gap:10px;justify-content:space-evenly}
+ header nav button{flex:1;min-height:46px;font-size:13px;gap:6px;padding-inline:0}
+ .workspace{padding-top:20px}
+ .workspace>.card{padding:22px}
+ .singleHead h1{font-size:30px}
+ .singleHead p{font-size:14px}
+ .singleHead .record{width:26%}
+ .sourceHead{gap:8px}
+ .sourceHead .toggle button{padding:0 7px}
+ .formatChoice>div{gap:6px;grid-template-columns:1.65fr 1fr 1fr}
+ .formatChoice span{font-size:13px;gap:4px}
+ .results .counts button{padding:9px 8px;gap:4px}
+ .tablehead .outline{width:100%}
+}
+@media(max-width:500px){
+ .singleHead .record{display:none}
+ .singleHead{margin-bottom:20px}
+ .workspace>.card{padding:20px 17px;border-radius:16px}
+ .sourceHead .toggle{width:100%}
+ .sourceHead .toggle button{white-space:normal}
+ .subActions .hint{font-size:12px}
+ .results .counts{grid-template-columns:repeat(2,1fr)}
+}
+@media(max-width:380px){
+ .workspace{width:calc(100% - 20px)}
+ .workspace>.card{padding:18px 13px}
+ .formatChoice span svg{display:none}
+ .singleHead h1{font-size:27px}
+ .scan .actions .controls{flex-wrap:wrap}
+ .songFields{grid-template-columns:100%}
+}

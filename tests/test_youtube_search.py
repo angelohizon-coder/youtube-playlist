@@ -39,6 +39,61 @@ class SearchTests(unittest.TestCase):
     def respond(self, html):
         self.open.return_value = io.BytesIO(html.encode("utf-8"))
 
+    def test_single_link_validation_is_offline_unless_explicitly_requested(self):
+        for url in ("https://music.youtube.com/watch?list=PL1&v=" + ID, "youtu.be/" + ID + "?si=private",
+                    "https://www.youtube.com/watch?v=" + ID + "&list=PL1&t=20"):
+            expected = dict(videoId=ID, title="", artist="", channel="", warning="")
+            self.assertEqual(search.link_metadata(url), expected)
+            self.assertEqual(search.link_metadata(url, lookup="false"), expected)
+        for invalid in (None, "", ID, "https://youtube.com/playlist?list=PL1",
+                        "https://www.youtube.com/watch?v=" + ID + "&v=otherID1234",
+                        "https://music.youtube.com@untrusted.invalid/watch?v=" + ID):
+            with self.assertRaises(ValueError):
+                search.link_metadata(invalid, lookup=True)
+        self.open.assert_not_called()
+
+    def test_single_link_requests_only_canonical_oembed_text(self):
+        for host in ("www.youtube.com", "music.youtube.com"):
+            self.open.reset_mock()
+            self.respond(json.dumps({"type": "video", "title": "Harbor &amp; Coast (Official Audio)",
+                                     "author_name": "North - Topic",
+                                     "author_url": "https://example.invalid/channel",
+                                     "thumbnail_url": "https://example.invalid/image",
+                                     "html": '<iframe src="https://example.invalid/player"></iframe>'}))
+            url = f"https://{host}/watch?list=private&v={ID}&si=secret&t=2"
+            row = search.link_metadata(url, lookup=True)
+            self.assertEqual(row, dict(TRACK, title="Harbor & Coast", warning=""))
+            self.open.assert_called_once()
+            request = self.open.call_args.args[0]
+            path = urlsplit(request.full_url)
+            self.assertEqual((path.scheme, path.netloc, path.path), ("https", "www.youtube.com", "/oembed"))
+            self.assertEqual(parse_qs(path.query), {"url": ["https://www.youtube.com/watch?v=" + ID],
+                                                   "format": ["json"]})
+            self.assertEqual(request.header_items(), [("Accept", "application/json")])
+            self.assertIsNone(request.data)
+            self.assertLessEqual(self.open.call_args.kwargs["timeout"], 8)
+
+    def test_uploader_name_is_not_an_artist_credit(self):
+        for label, expected in (("North - Harbor (Live) [Official MV]", ("North", "Harbor (Live)")),
+                                ("Harbor (Live)", ("", "Harbor (Live)"))):
+            self.respond(json.dumps({"title": label, "author_name": "Music Uploads Official"}))
+            row = search.link_metadata("https://youtu.be/" + ID, lookup=True)
+            self.assertEqual((row["artist"], row["title"]), expected)
+            self.assertEqual(row["channel"], "Music Uploads Official")
+
+    def test_single_link_keeps_id_on_offline_blocked_and_unusable_responses(self):
+        bodies = ["", "<html/>", "{}", "[]", '{"title":null}', '{"title":"[Deleted video]"}',
+                  json.dumps({"title": "x"*513})]
+        responses = [io.BytesIO(raw.encode()) for raw in bodies]
+        responses.extend([TimeoutError("secret"), HTTPError("https://example.invalid", 302, "secret", {}, io.BytesIO())])
+        self.open.side_effect = responses
+        for _ in responses:
+            row = search.link_metadata("https://youtu.be/" + ID, lookup=True)
+            self.assertEqual((row["videoId"], row["title"], row["artist"], row["channel"]), (ID, "", "", ""))
+            self.assertIn("manually", row["warning"])
+            self.assertNotIn("secret", row["warning"])
+        self.assertEqual(self.open.call_count, len(responses))
+
     def test_connected_search_only_requests_text_fields_after_validation(self):
         token = self.enterContext(patch("library.Library.token", return_value="fake"))
         api = self.enterContext(patch("google_api._request"))

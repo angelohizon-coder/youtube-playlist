@@ -1,12 +1,9 @@
-dialog:has(.discovery){width:min(680px,94vw);max-height:90dvh;overscroll-behavior:contain}
+dialog:has(.discovery){width:min(620px,94vw);max-height:90dvh;overscroll-behavior:contain;scroll-padding-top:68px}
 dialog:has(.discovery) .modal>.row:first-child{
  position:sticky;top:-1px;background:var(--paper);padding-block:12px;margin-top:-12px;z-index:1
 }
 dialog:has(.discovery) .trackTitle{margin:0 0 18px}
 dialog:has(.discovery) .trackTitle p{margin:6px 0 0}
-.batchNote{flex-wrap:wrap}
-.batchNote .hint{flex:1 1 280px}
-.batchNote .outline{font-size:13px;min-height:38px}
 .song .releaseCount{color:var(--hot);font-weight:600}
 .discovery :is(summary,button,input,select,a){touch-action:manipulation}
 .discovery summary{cursor:pointer;font-size:13px;color:var(--dim);font-weight:600;padding-block:5px}
@@ -15,14 +12,22 @@ dialog:has(.discovery) .trackTitle p{margin:6px 0 0}
 .discovery .primary{background:#cf3b10}
 .discovery .primary:hover:not(:disabled){background:#b4310d}
 .discovery .controls .outline{min-height:46px}
-.discovery .suggestions{display:flex;gap:7px;flex-wrap:wrap;margin:10px 0}
+.mainSearch{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px}
+.mainSearch .primary{padding-inline:18px}
+.modal .destinations{margin:7px 0 3px}
+.searchTools{display:flex;align-items:center;flex-wrap:wrap;gap:4px 20px}
+.searchTools .text{min-height:38px}
+.searchTools [aria-expanded=true],.searchOptions .broaden{color:var(--hot)}
+.searchOptions{margin-top:5px;padding:14px 0 4px;border-top:1px solid var(--line)}
+.searchOptions .broaden{margin-right:8px}
+.discovery .suggestions{display:flex;gap:7px;flex-wrap:wrap;margin:12px 0 6px}
 .suggestions button{
  background:var(--pale);border:1px solid transparent;border-radius:12px;font-size:13px;font-weight:550;
  min-height:32px;max-width:100%;padding:6px 10px;overflow-wrap:anywhere;text-align:left
 }
 .suggestions button:hover:not(:disabled){border-color:var(--accent)}
 .suggestions [aria-pressed=true]{color:var(--hot);background:var(--wash)}
-.remember{margin:10px 0 16px}
+.remember{margin:4px 0 0}
 .remember summary span{float:right;color:var(--hot)}
 .remember[open]{border-radius:12px;background:var(--pale);padding:10px 14px 14px}
 .remember[open] summary{margin-bottom:10px;color:var(--ink)}
@@ -35,20 +40,29 @@ dialog:has(.discovery) .trackTitle p{margin:6px 0 0}
 .releaseLinks a{min-height:28px;gap:3px;text-decoration:none;font-size:13px}
 .releaseLinks a:hover{text-decoration:underline}
 .releaseLinks a .lucide{height:14px;width:14px}
-.manualLinks{margin-top:16px;padding:12px 15px;background:var(--pale);border-radius:12px}
-.localConverter{margin-top:14px;padding:8px 14px;border:1px solid var(--line);border-radius:12px}
-.localConverter summary{color:var(--ink);font-size:14px}
+.manualLinks{margin-top:6px;padding:12px 15px;background:var(--pale);border-radius:12px}
+.localConverter{margin-top:12px;padding:16px 0 14px;border-block:1px solid var(--line)}
+.conversionRow{display:grid;grid-template-columns:minmax(0,1fr) 100px auto;gap:10px;align-items:center}
+.conversionRow b,.discovery .audioPanel>summary{display:flex;gap:10px;align-items:center;font-size:14px;font-weight:620}
+.conversionRow .lucide,.audioPanel>summary .lucide{color:var(--dim)}
+.conversionRow select,.conversionRow .outline{min-height:40px}
+.conversionRow select{padding:7px 9px}
+.modal .localConverter .hint{margin:7px 0 0}
 .localConverter .hint a{font-size:inherit}
-.localConverter select{width:112px}
-.localConverter .controls button{min-width:0;white-space:normal;padding:8px 12px}
-.localConverter [role=status]{font-size:14px;color:var(--ink)}
-.audioPanel{margin:14px 0 18px;border:1px solid var(--line);border-radius:14px;overflow:hidden}
-.audioPanel>summary{color:var(--ink);font-size:14px;padding:14px;background:var(--pale)}
-.audioPanel>summary span{color:var(--hot);margin-left:10px;font-size:13px;display:inline-block}
-.audioBody{padding:15px}
+.modal .localConverter [role=status]{color:var(--ink);margin-bottom:0}
+.discovery .audioPanel>summary{color:var(--ink);padding:15px 0 7px;list-style:none}
+.audioPanel>summary::-webkit-details-marker{display:none}
+.audioPanel>summary .lucide:last-child{margin-left:auto}
+.audioPanel[open]>summary .lucide:last-child{transform:rotate(180deg)}
+.audioPanel>summary:hover,.audioPanel>summary:hover .lucide{color:var(--hot)}
+.audioBody{padding:10px 0 0}
+.audioBody .releaseOptions{margin-top:12px}
+.audioBody .tagHint{margin:0 0 12px}
+.modal .audioBody p.hint{margin:7px 0}
 .audioBody .controls input{flex:1 1 185px}
 .audioBody .controls button{white-space:normal;min-width:0;padding:9px 14px}
-.audioBody .check{font-size:13px;font-weight:500;line-height:1.45;margin:10px 0 14px}
+.audioBody .check{font-size:13px;font-weight:500;line-height:1.45;margin:8px 0 10px}
+.audioBody .check input,.check.fallback input{flex:none}
 .tagPreview{padding:12px 14px;font-size:14px;border-radius:12px;background:var(--pale);margin:14px 0}
 .tagPreview p{margin:5px 0}
 .audioBody small{color:var(--dim);line-height:1.5;font-size:13px;display:block}
@@ -93,17 +107,26 @@ dialog:has(.discovery) .trackTitle p{margin:6px 0 0}
  .discovery .controls .primary,.discovery .controls .outline{padding-inline:10px;font-size:14px}
  .resultHeading{flex-direction:column-reverse;gap:6px}
  .releaseOptions label{flex-basis:100%}
- .localConverter select{width:100%}
- .localConverter .controls button{flex-basis:100%}
- .audioPanel>summary span{display:block;margin:5px 0 0 16px}
- .audioBody{padding:12px}
- .audioBody .controls button{flex-basis:100%}
+ .mainSearch{grid-template-columns:minmax(0,1fr)}
+ .audioBody .releaseOptions label{flex-basis:150px}
+ .searchTools{gap:3px 14px}
  .releaseOptions select{font-size:13px;padding-inline:6px}
  .linkGroup{display:block}
  .manualLinks .releaseLinks{column-gap:12px}
  .releaseLinks a{min-height:34px}
  .release{padding:12px}
- .batchNote .outline{width:100%}
  .batchDialog .row{flex-wrap:wrap}
  .batchDialog h2{flex:1}
+}
+@media(max-width:440px){
+ .conversionRow{grid-template-columns:1fr 1fr}
+ .conversionRow b{grid-column:1/-1}
+ .conversionRow .outline{padding-inline:8px}
+ .modal .localConverter .hint a{display:flex;justify-content:flex-start;width:fit-content;min-height:30px}
+ .audioBody .controls button{flex-basis:100%}
+}
+@media(max-width:350px){
+ .searchTools{justify-content:space-between;column-gap:4px}
+ .searchTools .text{font-size:12px;gap:4px}
+ .searchTools .text .lucide{width:14px}
 }

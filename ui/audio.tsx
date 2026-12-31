@@ -1,5 +1,5 @@
 import {useEffect,useRef,useState} from 'react'
-import {ArrowUpRight,FileAudio,LoaderCircle,Search} from 'lucide-react'
+import {ArrowUpRight,ChevronDown,FileAudio,LoaderCircle,Search,Video as VideoIcon} from 'lucide-react'
 import {external,request,trackInfo,type Song} from './api'
 
 type Video={videoId:string;title:string;channel:string;artist:string;level:'strong'|'possible'|'weak';reason:string;durationSeconds?:number;fallbackQuery?:string}
@@ -7,7 +7,7 @@ type Tags=Record<string,string>
 type Folders={session:string;source:string;output:string}
 type Info={tags:Tags;folders:Folders|null;connected?:boolean}
 type Saved=Info & {path:string;format:string;codec:string;warning:string}
-type Props={song:Song;terms?:string;expand?:boolean;disabled:boolean;lock:(active:boolean)=>void}
+type Props={song:Song;terms?:string;disabled:boolean;lock:(active:boolean)=>void}
 
 function metadata(s:Song,video?:Video){
  const {album_artist,track,disc,date,genre,composer}=s
@@ -28,7 +28,7 @@ function Links({id,terms}:{id?:string;terms:string}){
  </div>
 }
 
-export function AudioPanel({song,terms,expand,disabled,lock}:Props){
+export function AudioPanel({song,terms,disabled,lock}:Props){
  const original:Video|undefined=/^[\w-]{11}$/.test(song.videoId)?{...song,level:'strong',reason:'From your playlist'}:undefined
  const [query,setQuery]=useState<string>()
  const [videos,setVideos]=useState<Video[]>([])
@@ -43,7 +43,6 @@ export function AudioPanel({song,terms,expand,disabled,lock}:Props){
  const [message,setMessage]=useState('')
  const [error,setError]=useState('')
  const [saved,setSaved]=useState<Saved>()
- const panel=useRef<HTMLDetailsElement>(null)
  const results=useRef<HTMLDivElement>(null)
  const feedback=useRef<HTMLDivElement>(null)
  const input=(query??terms??song.query)
@@ -56,7 +55,6 @@ export function AudioPanel({song,terms,expand,disabled,lock}:Props){
    }).catch(e=>{if(active)setError(e.message)})
    return ()=>{active=false}
  },[song])
- useEffect(()=>{if(expand&&panel.current)panel.current.open=true},[expand])
  useEffect(()=>{
    if(task)return
    if(message&&videos.length&&!saved&&!error)results.current?.scrollIntoView({block:'center'})
@@ -82,12 +80,12 @@ export function AudioPanel({song,terms,expand,disabled,lock}:Props){
        match=strong.length===1?strong[0]:undefined
        setVideo(match)
        if(!match){
-         setMessage(rows.length?'Select the correct recording above before saving.':'No matches. Change the terms, paste a link or organize without one.')
+         setMessage(rows.length?'Select the correct recording before saving.':'No matches. Try another title or paste a link.')
          return
        }
        if(action==='find'){setMessage('Matched one recording. Check the link before saving.');return}
      }
-     setTask(mode==='reuse'?'Matching and organizing your local recording…':'Choose your source and destination in Windows. Needle will name and tag a new copy.')
+     setTask(mode==='reuse'?'Matching your recording…':'Choose your source and destination in Windows.')
      const result=await request<Saved>('organize',{track:metadata(song,match),format,source:mode,enrich,report:song.reportId,row:song.key,
        session:mode==='reuse'?info.folders?.session:undefined})
      if(result.path){
@@ -98,8 +96,8 @@ export function AudioPanel({song,terms,expand,disabled,lock}:Props){
    }catch(e){setError((e as Error).message)}
    finally{setTask('');lock(false)}
  }
- return <details className="audioPanel" ref={panel}>
-  <summary>YouTube &amp; YouTube Music <span>Find link &amp; organize audio</span></summary>
+ return <details className="audioPanel">
+  <summary><VideoIcon/>YouTube &amp; YouTube Music<ChevronDown/></summary>
   <div className="audioBody">
    <label htmlFor="video-query">Artist, title or video link</label>
    <div className="controls">
@@ -107,12 +105,27 @@ export function AudioPanel({song,terms,expand,disabled,lock}:Props){
       onKeyDown={e=>{if(e.key==='Enter'&&!e.nativeEvent.isComposing)void run('find')}}/>
     <button className="outline" disabled={busy||!info||!input.trim()} onClick={()=>run('find')}><Search/>{link?'Check link':'Find link'}</button>
    </div>
-   <p className="hint">Searching sends these words to YouTube. Known links stay on this PC. Only your own local file supplies audio.</p>
+   <div className="releaseOptions">
+    <label>Save audio as
+     <select value={format} disabled={busy} onChange={e=>{setFormat(e.target.value);reset()}}>
+      <option value="best">Best available</option><option value="mp3">MP3</option><option value="flac">FLAC</option>
+     </select>
+    </label>
+    <label>Local source
+     <select value={mode} disabled={busy||!info} onChange={e=>{setMode(e.target.value);reset()}}>
+      {info?.folders&&<option value="reuse">Use previous folders</option>}
+      <option value="folder">Search a folder</option><option value="file">Choose one file</option>
+     </select>
+    </label>
+   </div>
+   <p className="hint">Search terms go to YouTube. Audio comes from your local file.</p>
+   {mode==='reuse'&&info?.folders&&<p className="hint">Search {info.folders.source}<br/>Save in {info.folders.output}</p>}
+   {mode==='folder'&&<small>Includes all subfolders. Matches by video ID or artist and title.</small>}
    {!account&&!link&&<label className="check"><input type="checkbox" disabled={busy} checked={fallback}
-     onChange={e=>setFallback(e.target.checked)}/>Try alternate title and artist terms automatically if needed</label>}
+     onChange={e=>setFallback(e.target.checked)}/>Try alternate titles and artist names</label>}
    {info?.connected&&!link&&<label className="check">
     <input type="checkbox" checked={account} disabled={busy} onChange={e=>setAccount(e.target.checked)}/>
-    Use my connected Google account for YouTube searches
+    Search with my connected Google account
    </label>}
    {videos.length>0&&<div ref={results} className="videoMatches" role="radiogroup" aria-label="Choose a recording">
     {videos.map(v=><div key={v.videoId}>
@@ -128,35 +141,16 @@ export function AudioPanel({song,terms,expand,disabled,lock}:Props){
    {original&&original.videoId!==video?.videoId&&<button className="text" disabled={busy} onClick={()=>{
      setQuery(undefined);setVideos([]);select(original)
    }}>Use original playlist link</button>}
-   <div className="tagPreview">
-    <b>Automatic tags</b>
-    <p>{info?describe({...info.tags,artist:info.tags.artist||video?.artist||''}):'Reading playlist details…'}</p>
-    <small>Keep existing file tags and fill gaps from this track. Save a new copy under artist and album when known.</small>
-   </div>
    <label className="check"><input type="checkbox" checked={enrich} disabled={busy} onChange={e=>setEnrich(e.target.checked)}/>
-     Look up missing album tags on MusicBrainz using the artist and title</label>
-   <div className="releaseOptions">
-    <label>Local source
-     <select value={mode} disabled={busy||!info} onChange={e=>{setMode(e.target.value);reset()}}>
-      {info?.folders&&<option value="reuse">Use previous folders</option>}
-      <option value="folder">Search a folder</option><option value="file">Choose one file</option>
-     </select>
-    </label>
-    <label>Save audio as
-     <select value={format} disabled={busy} onChange={e=>{setFormat(e.target.value);reset()}}>
-      <option value="best">Best available</option><option value="mp3">MP3</option><option value="flac">FLAC</option>
-     </select>
-    </label>
-   </div>
-   {mode==='reuse'&&info?.folders&&<p className="hint">Search {info.folders.source}<br/>Save in {info.folders.output}</p>}
-   {mode==='folder'&&<p className="hint">Search all subfolders for a single match by video ID or artist and title. You can reuse these folders until you quit.</p>}
-   <p className="hint">{format==='best'?'Keep the original audio stream when supported. Otherwise save as FLAC.':format==='mp3'?'MP3 is lossy unless the source is already MP3.':'FLAC cannot restore lost detail.'} If prompted, select a trusted ffmpeg.exe.</p>
+     Look up missing album tags on MusicBrainz</label>
+   {!saved&&<small className="tagHint">Fill missing tags from {info?describe({...info.tags,artist:info.tags.artist||video?.artist||''}):'your playlist'}.</small>}
    <div className="controls">
     <button className="primary" disabled={busy||!info||(!video&&(!input.trim()||!!videos.length))} onClick={()=>run('save')}>
      {task?<LoaderCircle className="spin"/>:<FileAudio/>}{video?'Organize audio':'Find link & organize'}
     </button>
     {!video&&<button className="text" disabled={busy||!info} onClick={()=>run('local')}>Organize without link</button>}
    </div>
+   {!saved&&<p className="hint">{format==='best'?'Keeps the original stream when supported. Otherwise saves FLAC.':format==='mp3'?'MP3 may reduce audio quality.':'FLAC preserves the available detail.'}</p>}
    <div ref={feedback}>
     {(task||(message&&!videos.length))&&<p role="status">{task||message}</p>}
     {error&&<p role="alert" className="notice warn">{error}</p>}

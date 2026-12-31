@@ -1,5 +1,5 @@
 import {useEffect,useRef,useState} from 'react'
-import {ArrowUpRight,ChevronDown,ChevronUp,FileAudio,ListMusic,LoaderCircle,Search,X} from 'lucide-react'
+import {ArrowUpRight,ChevronDown,ChevronUp,FileAudio,ListMusic,LoaderCircle,Search,SlidersHorizontal,X} from 'lucide-react'
 import {
  discover,external,initialOptions,providers,request,searchGroups,searchLinks,trackInfo,
  type Discovery,type Keywords,type ReleaseLink,type SearchOptions,type SearchSnapshot,type Song
@@ -28,7 +28,7 @@ function Sources({options,change,disabled}:{options:SearchOptions;change:(o:Sear
    </select>
   </label>}
   <label className="check fallback"><input type="checkbox" disabled={disabled} checked={!!options.autoFallback}
-    onChange={e=>change({...options,autoFallback:e.target.checked})}/>Automatically retry weak searches with alternate titles, artists, aliases or albums</label>
+    onChange={e=>change({...options,autoFallback:e.target.checked})}/>Retry weak matches with alternate terms</label>
  </div>
 }
 
@@ -49,7 +49,7 @@ function BrowserLinks({links}:{links:ReturnType<typeof searchLinks>}){
     <b>{group}</b>
     <div className="releaseLinks">{names.map(name=><a key={name} {...external} href={links[name]}>{name}<ArrowUpRight/></a>)}</div>
   </div>)}
-  <p className="hint">These links open in your browser. Check each listing for download permission and availability.</p>
+  <p className="hint">Check the permissions on each listing.</p>
  </div>
 }
 
@@ -93,7 +93,7 @@ function ReleaseResults({data}:{data:Discovery}){
  useEffect(()=>{
    const el=section.current
    const dialog=el?.closest('dialog')
-   if(!el||!dialog)return
+   if(!el||!dialog||!data.results.length)return
    // Reveal the first result without moving the page behind the native dialog.
    const offset=el.getBoundingClientRect().top-dialog.getBoundingClientRect().top
    if(offset>dialog.clientHeight-260)dialog.scrollTop+=offset-76
@@ -105,8 +105,11 @@ function ReleaseResults({data}:{data:Discovery}){
     <ul>{searched.map((term,i)=><li key={i}>{term}</li>)}</ul>
    </details>}
   </div>
-  {errors.map((error,i)=><p key={i} className="notice warn" role="alert">{error}</p>)}
-  {!results.length&&<p className="hint">Try another suggestion, broaden your search or open a search link above.</p>}
+  {errors.length===1&&<p className="notice warn" role="alert">{errors[0]}</p>}
+  {errors.length>1&&<details className="searchLog"><summary>{errors.length} search errors</summary>
+   <ul>{errors.map((error,i)=><li key={i}>{error}</li>)}</ul>
+  </details>}
+  {!results.length&&<p className="hint">Try fewer words or choose Broaden search in Search options.</p>}
   {results.map(r=><article key={JSON.stringify([r.links[0].url,r.title,r.artist])} className="release">
    <div className="resultHeading">
     <div><b>{r.title}</b><span>{[r.artist,r.album,r.date,r.size,r.seeders&&r.seeders+' seeders'].filter(Boolean).join(' · ')}</span></div>
@@ -121,12 +124,11 @@ function ReleaseResults({data}:{data:Discovery}){
  </section>
 }
 
-function LocalConverter({busy,change,expand}:{busy:string;change:(active:boolean)=>void;expand:boolean}){
+function LocalConverter({busy,change}:{busy:string;change:(active:boolean)=>void}){
  const [format,setFormat]=useState('mp3')
  const [status,setStatus]=useState('')
  const [error,setError]=useState('')
- const panel=useRef<HTMLDetailsElement>(null)
- useEffect(()=>{if(expand&&panel.current)panel.current.open=true},[expand])
+ const panel=useRef<HTMLElement>(null)
  useEffect(()=>{
    if(status||error)panel.current?.querySelector('[role="status"],[role="alert"]')?.scrollIntoView({block:'nearest'})
  },[status,error])
@@ -134,26 +136,25 @@ function LocalConverter({busy,change,expand}:{busy:string;change:(active:boolean
    setError('');setStatus('');change(true)
    try{
      const {path}=await request<{path?:string}>('convert',{format})
-     setStatus(path?'Saved '+path+'. Scan your library again to include the new file.':'Canceled. No file was saved.')
+     setStatus(path?'Saved '+path+'. Rescan to include it.':'Canceled. No file was saved.')
    }catch(e){setError((e as Error).message)}
    finally{change(false)}
  }
- return <details ref={panel} className="localConverter">
-  <summary>Convert local file</summary>
-  <p className="hint">Choose an audio or video file you have permission to use. Needle saves a new copy on this PC. For your own uploads, download the video from <a {...external} href="https://studio.youtube.com/">YouTube Studio<ArrowUpRight/></a> first.</p>
-  <div className="controls">
+ return <section ref={panel} className="localConverter" aria-label="Convert local file">
+  <div className="conversionRow">
+   <b><FileAudio/>Convert local file</b>
    <select aria-label="Output format" value={format} disabled={!!busy} onChange={e=>{setFormat(e.target.value);setStatus('');setError('')}}>
     <option value="mp3">MP3</option><option value="flac">FLAC</option>
    </select>
-   <button className="outline" disabled={!!busy} onClick={convert}>
-    {busy==='convert'?<LoaderCircle className="spin"/>:<FileAudio/>}Choose file and save as {format.toUpperCase()}
+   <button className="outline" aria-label={'Choose file and save as '+format.toUpperCase()} disabled={!!busy} onClick={convert}>
+    {busy==='convert'&&<LoaderCircle className="spin"/>}Choose file
    </button>
   </div>
-  <p className="hint">{format==='flac'?'FLAC keeps the decoded audio quality. It cannot restore lost detail.':'MP3 makes a smaller, lossy copy.'} If prompted, select a trusted ffmpeg.exe.</p>
-  {busy==='convert'&&<p role="status">Choose your file and a new filename in Windows, then wait for conversion.</p>}
+  <p className="hint">{format==='flac'?'FLAC preserves the available audio detail.':'MP3 saves a smaller copy.'} <a {...external} href="https://studio.youtube.com/">Get your YouTube uploads<ArrowUpRight/></a></p>
+  {busy==='convert'&&<p role="status">Choose your file and save location. Use a trusted ffmpeg.exe if prompted.</p>}
   {status&&<p role="status">{status}</p>}
   {error&&<p className="notice warn" role="alert">{error}</p>}
- </details>
+ </section>
 }
 
 export function ReleaseSearch({song,demo,onSaved,onConverting}:{song:Song;demo:boolean;onSaved:()=>Promise<void>;onConverting:(active:boolean)=>void}){
@@ -163,6 +164,8 @@ export function ReleaseSearch({song,demo,onSaved,onConverting}:{song:Song;demo:b
  const [options,setOptions]=useState(song.discovery?.options||initialOptions)
  const [response,setResponse]=useState(song.discovery?.response)
  const [alternates,setAlternates]=useState(song.discovery?.response.variants||[])
+ const [showOptions,setShowOptions]=useState(false)
+ const [showBrowser,setShowBrowser]=useState(false)
  const [more,setMore]=useState(false)
  const [busy,setBusy]=useState('')
  const [error,setError]=useState('')
@@ -175,10 +178,6 @@ export function ReleaseSearch({song,demo,onSaved,onConverting}:{song:Song;demo:b
  const artist=keywords.searchArtist||song.artist
  const aliasError=aliases.length>8||aliases.some(a=>a.length>128)
  const disabled=!!busy||!terms||aliasError
- const noResults=response?.results.length===0
- const converter=!demo&&<LocalConverter busy={busy} expand={noResults} change={active=>{
-   setBusy(active?'convert':'');onConverting(active)
- }}/>
  function clear(){setError('');setResponse(undefined);setNotice('')}
  function edit(value:string){setQuery(value);clear()}
  async function lookup(broaden:boolean){
@@ -203,24 +202,43 @@ export function ReleaseSearch({song,demo,onSaved,onConverting}:{song:Song;demo:b
    finally{setBusy('')}
  }
  return <div className="discovery">
-  {!demo&&<AudioPanel song={song} terms={terms} expand={noResults} disabled={!!busy}
-    lock={active=>{setBusy(active?'audio':'');onConverting(active)}}/>}
   <label htmlFor="query">Search terms</label>
-  <input id="query" ref={input} maxLength={512} value={query} disabled={!!busy} onChange={e=>edit(e.target.value)}
-   onKeyDown={e=>{if(e.key==='Enter'&&!e.nativeEvent.isComposing)lookup(false)}}/>
+  <div className="mainSearch">
+   <input id="query" ref={input} maxLength={512} value={query} disabled={!!busy} onChange={e=>edit(e.target.value)}
+    onKeyDown={e=>{if(e.key==='Enter'&&!e.nativeEvent.isComposing)lookup(false)}}/>
+   <button className="primary" disabled={disabled} onClick={()=>lookup(false)}>
+    {busy==='search'?<LoaderCircle className="spin"/>:<Search/>}Search {sourceNames[options.source]}
+   </button>
+  </div>
+  <p className="hint destinations">Terms go to {destinations(options)}{options.autoFallback&&' · Auto retry on'}</p>
+  {error&&<p role="alert" className="notice warn">{error}</p>}
+  {(busy==='search'||busy==='broaden')&&<p role="status" className="hint">Searching…</p>}
+  <div className="searchTools">
+   <button className="text" aria-expanded={showOptions} aria-controls="search-options" onClick={()=>setShowOptions(!showOptions)}>
+    <SlidersHorizontal/>Search options
+   </button>
+   <button className="text" aria-expanded={showBrowser} disabled={!terms} aria-controls="browser-links" onClick={()=>setShowBrowser(!showBrowser)}>
+    Browser searches{showBrowser?<ChevronUp/>:<ChevronDown/>}
+   </button>
+  </div>
+  <div id="search-options" className="searchOptions" hidden={!showOptions}>
+  <Sources options={options} change={next=>{setOptions(next);clear()}} disabled={!!busy}/>
   <div className="suggestions" role="group" aria-label="Suggested searches">
    {suggestions.slice(0,more?undefined:4).map(term=><button key={term} disabled={!!busy} onClick={()=>{edit(term);input.current?.focus()}}
      aria-pressed={terms===term}>{term}</button>)}
    {suggestions.length>4&&<button aria-expanded={more} onClick={()=>setMore(!more)}>{more?'Show less':'More terms'}</button>}
   </div>
+  <button className="text broaden" disabled={disabled} onClick={()=>lookup(true)}>
+   {busy==='broaden'&&<LoaderCircle className="spin"/>}Broaden search
+  </button>
+  <span className="hint">Try alternate artist, title, album or channel names.</span>
   {(artist||!demo)&&<details className="remember">
    <summary>{demo?'Artist aliases':'Remember on this PC'}{keywords.remembered&&<span>Saved</span>}</summary>
    {artist&&<>
     <label htmlFor="aliases">Artist aliases <small>for {artist}</small></label>
     <input id="aliases" aria-label="Artist aliases" value={aliasText} disabled={!!busy} placeholder="Separate names with commas"
       onChange={e=>{setAliasText(e.target.value);setAlternates([]);clear()}}/>
-    <p className="hint">Broaden search can try these names.{!demo&&' Saved aliases apply to every track by this artist. To remove them, clear the field and save.'}</p>
-    {aliasError&&<p className="notice warn" role="alert">Use up to eight aliases of 128 characters each.</p>}
+    {!demo&&<p className="hint">Aliases apply to this artist across tracks. Clear and save to remove them.</p>}
    </>}
    {!demo&&<div className="controls">
     <button className="outline" disabled={disabled} onClick={()=>save(false)}>Save search</button>
@@ -229,20 +247,16 @@ export function ReleaseSearch({song,demo,onSaved,onConverting}:{song:Song;demo:b
    </div>}
    {keywords.remembered&&!!keywords.aliases?.length&&<p className="hint">Forget search keeps the artist’s saved aliases.</p>}
   </details>}
-  <Sources options={options} change={next=>{setOptions(next);clear()}} disabled={!!busy}/>
-  <p className="hint">Search sends your terms to {destinations(options)}. Broaden search can also use alternate titles, artist aliases, albums, channel names and show titles.</p>
-  <div className="controls">
-   <button className="primary" disabled={disabled} onClick={()=>lookup(false)}>
-    {busy==='search'?<LoaderCircle className="spin"/>:<Search/>}Search {sourceNames[options.source]}
-   </button>
-   <button className="outline" disabled={disabled} onClick={()=>lookup(true)}>{busy==='broaden'&&<LoaderCircle className="spin"/>}Broaden search</button>
   </div>
-  {!noResults&&converter}
-  {terms&&<BrowserLinks links={links}/>}
-  {error&&<p role="alert" className="notice warn">{error}</p>}
-  {(busy==='search'||busy==='broaden')&&<p role="status" className="hint">Searching {destinations(options)}…</p>}
-  {response&&<ReleaseResults data={response}/>}
-  {noResults&&converter}
+  {aliasError&&<p className="notice warn" role="alert">Check Search options. Use up to eight aliases of 128 characters each.</p>}
+  <div id="browser-links" hidden={!showBrowser||!terms}>{terms&&<BrowserLinks links={links}/>}</div>
+  {response&&!response.results.length&&<ReleaseResults data={response}/>}
+  {!demo&&<>
+   <LocalConverter busy={busy} change={active=>{setBusy(active?'convert':'');onConverting(active)}}/>
+   <AudioPanel song={song} terms={terms} disabled={!!busy}
+     lock={active=>{setBusy(active?'audio':'');onConverting(active)}}/>
+  </>}
+  {!!response?.results.length&&<ReleaseResults data={response}/>}
  </div>
 }
 
@@ -289,7 +303,7 @@ export function BatchSearch({tracks,close,save}:{tracks:Song[];close:()=>void;sa
   <div className="modal discovery">
    <div className="row between"><h2 id="batch-title">Search missing tracks</h2>
     <button className="icon" aria-label="Close" onClick={close}><X/></button></div>
-   <p>Choose up to {batchLimit} missing tracks on this page. Only the checked terms will be sent to {destinations(options)}, one track at a time.</p>
+   <p>Choose up to {batchLimit} tracks to search on {destinations(options)}.</p>
    <Sources options={options} disabled={!!current} change={setOptions}/>
    <div className="batchTracks">{tracks.map(s=><label className="check" key={s.key}>
     <input type="checkbox" checked={selected.has(s.key)} disabled={!!current||(!selected.has(s.key)&&selected.size>=batchLimit)} onChange={()=>choose(s.key)}/>

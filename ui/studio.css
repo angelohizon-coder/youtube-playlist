@@ -1,5 +1,4 @@
 .scan.dragging{outline:3px dashed var(--accent);outline-offset:4px}
-.dropHint{text-align:center;margin:12px 0;font-size:13px}
 .libraryBar{display:flex;flex-wrap:wrap;align-items:center;gap:14px 30px;padding:17px 22px;margin:-4px 0 20px}
 .completion{flex:1 1 260px;font-size:14px}
 .libraryBar .controls{gap:12px}
@@ -46,6 +45,8 @@ dialog.studio{width:min(890px,95vw);max-height:92dvh;overscroll-behavior:contain
 .queueActions>.controls{align-items:center;margin:0 0 10px;gap:12px 20px}
 .queueActions label:not(.check){display:flex;align-items:center;gap:10px}
 .queueActions select{width:auto;margin:0}
+.albumOptions summary{cursor:pointer;font-weight:600;font-size:13px;padding:6px 0 10px}
+.albumOptions .controls{margin-bottom:12px}
 .studio .queueFilter{align-items:baseline}
 .studio .queueFilter input{flex:1 1 220px}
 .studio .queueFilter select{flex:0 1 180px}

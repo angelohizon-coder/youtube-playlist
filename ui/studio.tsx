@@ -309,10 +309,10 @@ function Studio({report,close,onLayout,onStats,refresh,covers}:Props){
            <Headphones/>Organize {checked.length} selected</button>
          {!!failed.length&&<button disabled={busy} className="outline" onClick={()=>exportRows(failed)}>Retry failed ({failed.length})</button>}
         </div>
-        <div className="controls">
+        <details className="albumOptions"><summary>Album and artwork options</summary><div className="controls">
          <label className="check"><input type="checkbox" checked={enrich} disabled={busy} onChange={e=>{setEnrich(e.target.checked);if(!e.target.checked)setArtwork(false)}}/>Fill missing tags from MusicBrainz</label>
          <label className="check"><input type="checkbox" checked={artwork} disabled={busy} onChange={e=>{setArtwork(e.target.checked);if(e.target.checked)setEnrich(true)}}/>Save album covers</label>
-        </div>
+        </div></details>
         <small>{enrich?'Send artist and title to MusicBrainz'+(artwork?' and release IDs to Cover Art Archive':'')+'. ':'Local processing. '}Existing files are never overwritten. {prefs.gain&&'ReplayGain on.'}</small>
        </div>:<div className="qualitySummary">
         <div className="metrics">{[[stats.total,'Analyzed'],[stats.lossless,'Lossless'],[stats.flags,'Flagged'],[stats.similar,'Similar pairs']].map(([n,title])=>

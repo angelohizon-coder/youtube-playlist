@@ -10,10 +10,12 @@ import keywords
 from library import local_files
 import matcher
 import music_metadata
+import youtube_search
 
 
 _EXTRA = music_metadata.EDITABLE - {"title", "artist", "album"}
 _VIDEO = re.compile(r"[A-Za-z0-9_-]{11}")
+_LINK_FIELDS = {"title", "artist", "album"}
 
 
 def track_info(raw):
@@ -112,6 +114,41 @@ def _output(folder, relative):
     return destination
 
 
+def _link_tags(track, source, embedded, ext):
+    """Explicit form fields win. Infer missing names from the selected file only."""
+    supplied = {field: track[field] for field in _LINK_FIELDS if track.get(field)}
+    tags = music_metadata.tags_for(track, embedded, overrides=supplied)
+    if not tags.get("title") or not tags.get("artist"):
+        video = track["videoId"]
+        if video:
+            token = re.escape(video)
+            suffix = rf"(?:\[{token}\]|\({token}\)|(?:^|\s+|-){token})$"
+        else:
+            # Without a link, avoid stripping ordinary words such as "(Alternative)".
+            token = r"(?=[A-Za-z0-9_-]*[0-9_-])[A-Za-z0-9_-]{11}"
+            suffix = rf"(?:\[{token}\]|\({token}\)|(?<!\s)-{token})$"
+        label = re.sub(suffix, "", source.stem)
+        if label != source.stem:
+            label = label.rstrip(" -–—")
+        guess = keywords.describe({"title": label}) if label else {"title": video or source.stem, "artist": ""}
+        if tags.get("artist") and keywords.normalize(tags["artist"]) == keywords.normalize(guess["title"]):
+            guess = keywords.describe({"title": label, "artist": tags["artist"]})
+        for field in ("artist", "title"):
+            if guess[field]:
+                tags.setdefault(field, guess[field])
+
+    warning = ""
+    # Standard M4A metadata can omit purl. Keep an existing comment alongside
+    # the canonical source URL rather than replacing it with the link.
+    url, note = tags.get("purl"), tags.get("comment", "")
+    if ext == "m4a" and url and note and url not in note:
+        space = 512 - len(url) - 1
+        if len(note) > space:
+            warning = "The copy's comment was shortened to fit the source link."
+        tags["comment"] = note[:space].rstrip() + " " + url
+    return tags, warning
+
+
 class Organizer:
     """Keep one native folder selection in memory until cleared or the app exits."""
 
@@ -124,10 +161,30 @@ class Organizer:
     def save(self, body):
         if set(body) - {"format", "track", "source", "session", "enrich"}:
             raise ValueError("Select your recording and destination in Windows.")
+        return self._save(body, track_info(body.get("track")))
+
+    def save_link(self, body: dict) -> dict:
+        """Use a link only to identify and tag a local recording. No online lookup."""
+        if not isinstance(body, dict) or set(body) - (_LINK_FIELDS | {"url", "format", "source", "session"}):
+            raise ValueError("Select your recording and destination in Windows.")
+        url = body.get("url", "")
+        video = youtube_search.video_id(url)
+        if not video and (body.get("source") != "file" or not isinstance(url, str) or url.strip() or len(url) > 4096):
+            raise ValueError("Enter a YouTube video link, or choose a single file without a link.")
+        fields = {}
+        for field in _LINK_FIELDS:
+            value = body.get(field, "")
+            if not isinstance(value, str) or len(value) > 512:
+                raise ValueError("Use up to 512 characters each for title, artist and album.")
+            if value.strip():
+                fields[field] = value
+        track = dict(music_metadata.validate_overrides(fields), videoId=video)
+        return self._save(body, track, standalone=True)
+
+    def _save(self, body, track, *, standalone=False):
         mode, fmt = body.get("source"), body.get("format")
         if mode not in ("folder", "file", "reuse") or fmt not in ("best", "mp3", "flac"):
             raise ValueError("Choose a local source and an output format.")
-        track = track_info(body.get("track"))
         if mode == "reuse":
             if not self.folders or body.get("session") != self.folders["session"]:
                 raise ValueError("The folder selection changed. Choose your folders again.")
@@ -147,7 +204,7 @@ class Organizer:
         ext = conversion.best_format(audio["codec"]) if fmt == "best" else fmt
         warning = ""
         catalog = {}
-        if body.get("enrich") is True:
+        if not standalone and body.get("enrich") is True:
             # Never use embedded file tags, filenames or paths as online search terms.
             data, errors = discovery._parallel({"musicbrainz": lambda: catalogs.album_tags(track)})
             catalog = data.get("musicbrainz", {})
@@ -155,7 +212,10 @@ class Organizer:
                 warning = errors["musicbrainz"] + " Used the available local and playlist tags."
             elif not catalog:
                 warning = "No unique album match on MusicBrainz. Used the available local and playlist tags."
-        tags = music_metadata.tags_for(track, audio["tags"], catalog)
+        if standalone:
+            tags, warning = _link_tags(track, source, audio["tags"], ext)
+        else:
+            tags = music_metadata.tags_for(track, audio["tags"], catalog)
         destination = _output(output, music_metadata.relative_path(tags, ext))
         conversion.write_audio(ffmpeg, source, destination, fmt, audio, tags)
         if mode == "folder":

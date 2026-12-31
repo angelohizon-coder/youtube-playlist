@@ -10,6 +10,7 @@ from urllib.request import Request
 
 import google_api
 import keywords
+import music_metadata
 import public_playlist
 
 
@@ -52,6 +53,35 @@ def _field(track, key):
     if not isinstance(value, str) or len(value) > 512:
         raise ValueError("Check the track title, artist and channel.")
     return " ".join(value.split())
+
+
+def link_metadata(url: str, *, lookup: bool = False) -> dict[str, str]:
+    """Validate a single video offline. Only explicit lookup requests public oEmbed text."""
+    vid = video_id(url)
+    if not vid:
+        raise ValueError("Paste a YouTube or YouTube Music link for a single video or song.")
+    result = dict(videoId=vid, title="", artist="", channel="", warning="")
+    if lookup is not True:
+        return result
+
+    # Rebuild from just the ID. Neither the pasted URL nor any embedded HTML,
+    # thumbnails or author links in the response are opened.
+    params = urlencode({"url": "https://www.youtube.com/watch?v=" + vid, "format": "json"})
+    request = Request("https://www.youtube.com/oembed?" + params, headers={"Accept": "application/json"})
+    try:
+        data = json.loads(public_playlist._read(request, time.monotonic() + 8))
+        if not isinstance(data, dict) or data.get("type", "video") != "video" or data.get("error"):
+            raise ValueError
+        title = unescape(_field(data, "title"))
+        channel = unescape(_field(data, "author_name"))
+        tags = music_metadata.tags_for({"title": title, "channel": channel})
+        if not tags.get("title") or tags["title"].casefold().strip("[]") in (
+                "private video", "deleted video", "unavailable video"):
+            raise ValueError
+        result.update(title=tags["title"], artist=tags.get("artist", ""), channel=channel)
+    except (OSError, HTTPException, ValueError, RecursionError):
+        result["warning"] = "YouTube details are unavailable. Enter the title and artist manually."
+    return result
 
 
 def _video(item):

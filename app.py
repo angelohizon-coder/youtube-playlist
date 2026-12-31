@@ -80,6 +80,10 @@ class AppServer(ThreadingHTTPServer):
             track['artistAliases'] = discovery.artist_aliases(body.get('aliases', []))
             return youtube_search.find(track, body.get('query', ''), account,
                                        auto_fallback=body.get('autoFallback') is True)
+        if action == 'linkInfo':
+            return youtube_search.link_metadata(body.get('url'), lookup=body.get('lookup') is True)
+        if action == 'saveLink':
+            return self.organizer.save_link(body)
         if action == 'audioInfo':
             info = self.organizer.info(organizer.track_info(body.get('track')))
             return dict(info, connected=bool(self.lib.setting('auth')))
@@ -196,7 +200,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.respond(200, {})
             # Discovery has its own per-source concurrency limits and never
             # touches the library. A slow provider must not lock local scans.
-            if action in ('discover', 'tracklist', 'studioConfig') or (action == 'youtubeSearch' and body.get('account') is not True):
+            if action in ('discover', 'tracklist', 'studioConfig', 'linkInfo') or (action == 'youtubeSearch' and body.get('account') is not True):
                 return self.respond(200, app.run(action, body))
             if not app.busy.acquire(blocking=False):
                 return self.respond(409, {'error': 'Another task is running. Try again when it finishes.'})

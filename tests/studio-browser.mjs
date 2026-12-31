@@ -12,9 +12,11 @@ const dist=path.resolve('dist/Needle/internal')
 const root=path.join(home,'Recordings')
 const folder=path.join(root,'Album')
 const output=path.join(home,'Output')
+const converted=path.join(home,'Converted')
 const port=path.join(home,'port.txt')
 mkdirSync(folder,{recursive:true})
 mkdirSync(output)
+mkdirSync(converted)
 const ffmpeg=path.resolve(process.env.NEEDLE_TEST_FFMPEG||'dist/Needle/ffmpeg.exe')
 const encode=(...args)=>execFileSync(ffmpeg,['-nostdin','-nostats','-loglevel','error','-n',...args],{windowsHide:true,timeout:20000})
 const clip=path.join(folder,'North - Harbor.wav')
@@ -24,10 +26,24 @@ for(const name of ['Station','Moon','Island','Island (Official Audio)'])copyFile
 encode('-f','lavfi','-i','color=cyan:s=160x160','-frames:v','1',path.join(folder,'cover.jpg'))
 const code=String.raw`
 from pathlib import Path
-import sys
-import app,studio
+from urllib.parse import parse_qs, urlsplit
+import os,sys
+import app,organizer,studio,youtube_search
 base=Path(sys.argv[1])
 studio._choose=lambda kind, initial=None: str(base/("Recordings" if kind=="source" else "Output"))
+def choose(mode,track):
+    folder=base/"Recordings" if mode=="folder" else None
+    source=organizer._match(folder,track) if folder else base/"Recordings"/"Album"/"North - Harbor.wav"
+    return Path(os.environ["FFMPEG_PATH"]),source,base/"Converted",folder
+def details(request,deadline):
+    url=urlsplit(request.full_url)
+    assert (url.scheme,url.netloc,url.path)==("https","www.youtube.com","/oembed")
+    if parse_qs(url.query).get("url")==["https://www.youtube.com/watch?v=Offline1234"]:
+        raise TimeoutError
+    assert parse_qs(url.query)=={"url":["https://www.youtube.com/watch?v=Ab_01234-X9"],"format":["json"]}
+    return '{"title":"North - Harbor (Official Audio)","type":"video"}'
+organizer._choose=choose
+youtube_search.public_playlist._read=details
 sys.argv=["app.py","--test-port-file",str(base/"port.txt")]
 app.main()
 `
@@ -49,6 +65,52 @@ try{
    assert(await page.locator('dialog[open]').evaluateAll(items=>items.every(el=>el.scrollWidth<=el.clientWidth+1)),name+' dialog overflow')
  }
  await page.goto(url)
+ await page.locator('.doConvert:not(:disabled)').waitFor()
+ assert(await page.getByRole('radio',{name:'Best available'}).isChecked())
+ await shot('studio-convert')
+ await click('Choose file & convert')
+ const saved=page.locator('.savedAudio')
+ await saved.getByText('Saved FLAC',{exact:true}).waitFor()
+ assert(existsSync(path.join(converted,'North','North - Harbor.flac')))
+ await click('Convert another track')
+ const link=page.locator('#songLink')
+ await link.fill('https://youtu.be/Ab_01234-X9?list=discard&si=private')
+ await click('Get details from YouTube')
+ assert.equal(await page.getByLabel('Title',{exact:true}).inputValue(),'Harbor')
+ assert.equal(await page.getByLabel('Artist',{exact:true}).inputValue(),'North')
+ await page.getByLabel('Album',{exact:true}).fill('Sea')
+ await page.getByRole('radio',{name:'MP3'}).check()
+ await click('Find a matching file in a folder')
+ await saved.getByText('Saved MP3',{exact:true}).waitFor()
+ const mp3=path.join(converted,'North','Sea','North - Harbor.mp3')
+ const copy=readFileSync(mp3)
+ assert(copy.includes('https://www.youtube.com/watch?v=Ab_01234-X9'))
+ assert(!copy.includes('si=private'))
+ await click('Reuse previous folders')
+ await page.getByRole('alert').filter({hasText:'already exists'}).waitFor()
+ assert.deepEqual(readFileSync(mp3),copy)
+ await page.getByRole('radio',{name:'FLAC'}).check()
+ await click('Reuse previous folders')
+ await saved.getByText('Saved FLAC',{exact:true}).waitFor()
+ assert(existsSync(path.join(converted,'North','Sea','North - Harbor.flac')))
+ assert.deepEqual(readFileSync(clip),original)
+ await page.setViewportSize({width:320,height:720})
+ await shot('studio-convert-phone')
+ await page.setViewportSize({width:1366,height:900})
+ await click('Convert another track')
+ await link.fill('https://music.youtube.com/watch?v=Offline1234&si=discard')
+ await page.getByRole('radio',{name:'MP3'}).check()
+ await click('Check playlist')
+ await click('Convert audio')
+ assert(await page.getByRole('radio',{name:'MP3'}).isChecked())
+ assert.match(await link.inputValue(),/Offline1234/)
+ await click('Choose file & convert')
+ await saved.getByText(/YouTube was unavailable/).waitFor()
+ const offline=readFileSync(path.join(converted,'North','North - Harbor.mp3'))
+ assert(offline.includes('https://www.youtube.com/watch?v=Offline1234'))
+ assert(!offline.includes('si=discard'))
+ assert.deepEqual(readFileSync(clip),original)
+ await click('Check playlist')
  await page.locator('.primary:not(:disabled)').waitFor()
  await page.locator('.scan').evaluate(el=>{
    const dataTransfer=new DataTransfer()
@@ -95,6 +157,9 @@ try{
  await page.getByText(/04 - Harbor\.flac/).first().waitFor()
  await click('Back to queue')
  await shot('studio-queue')
+ await page.getByText('Album and artwork options').click()
+ assert(await page.getByLabel('Save album covers').isVisible())
+ await page.getByText('Album and artwork options').click()
  await page.setViewportSize({width:320,height:720})
  await shot('studio-phone')
  await click('Preferences')
@@ -132,7 +197,7 @@ try{
  await page.setViewportSize({width:320,height:720})
  await shot('studio-phone-grid')
  assert.deepEqual(events,[])
- console.log('Passed real packaged studio, folder watching, drop, analysis and thumbnails, playback, duplicate comparison, tag preview, layouts, pause/resume, skip, retry, saved copies, report refresh and original preservation.')
+ console.log('Passed packaged file conversion, link metadata, folder reuse, overwrite prevention, studio, folder watching, drop, analysis and thumbnails, playback, duplicate comparison, tag preview, layouts, pause/resume, skip, retry, saved copies, report refresh and original preservation.')
 }catch(e){
  if(page){
    console.error((await page.locator('body').innerText()).slice(-1400))

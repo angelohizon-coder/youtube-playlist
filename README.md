@@ -1,12 +1,23 @@
-# Needle 1.7.0
+# Needle 1.7.1
 
-Needle is a free Windows x64 playlist checker. Compare YouTube or YouTube Music tracks with your music filenames on this PC. The default scan works offline without a Google account, API key, Google Cloud project or payment card. Scans leave your files untouched. Optional conversion saves a separate file.
+Needle is a free Windows x64 app. Choose **Convert audio** to save a tagged copy of a local recording or **Check playlist** to compare YouTube and YouTube Music playlists with your files. Both work without a Google account.
 
 ## Open the app
 
 Double-click **dist/Needle/Needle.exe**. For another PC, extract **dist/Needle-Windows.zip** in full, then run Needle.exe. Keep the internal folder next to the launcher. Needle is an unsigned local build. It includes its own runtime and uses the Windows default browser. No separate Python or Node installation is needed to use it.
 
-Choose **Try a sample** to see a fictional library. Sample scans do not enter history. **Quit Needle** stops the local server. If you close the browser, the server exits after about three minutes without a heartbeat once any active task finishes.
+Choose **Check playlist → Try a sample** to see a fictional library. Sample scans stay out of history. **Quit Needle** stops the local server. If you close the browser, the server exits after about three minutes without a heartbeat once any active task finishes.
+
+## Convert audio
+
+1. Open **Convert audio**. Paste a YouTube or YouTube Music song link for the title and artist, or leave it blank to work offline. You need a local audio or video file you own or have permission to convert. Needle uses the link for identification and song details only.
+2. Choose **Best available** to keep the original audio stream where supported, or select **MP3** or **FLAC**. Converting compressed audio to FLAC cannot restore lost detail.
+3. Select **Choose file & convert**, pick the recording, then choose the destination folder. With a link, you can also select **Find a matching file in a folder**. Needle checks all subfolders for a unique video ID or artist and title match. It asks you to choose a file if the match is ambiguous.
+4. Needle names and tags the new copy and leaves the original intact. It never overwrites an existing file. For example, a recording of Harbor by North with album Sea can be saved as `North/Sea/North - Harbor.mp3`. Use **Edit song details** before converting to change the title, artist or album.
+
+When you convert with a link, Needle requests public song details from YouTube unless you have already supplied the title and artist or fetched details. **Get details from YouTube** previews the same information. Only the video ID goes into the lookup. If the lookup fails, Needle uses your edits, recognized local tags and the filename. The saved source link omits tracking and playlist data.
+
+Conversion requires [FFmpeg](https://ffmpeg.org/download.html). Place a trusted ffmpeg.exe beside Needle.exe or select it when prompted. The ZIP excludes FFmpeg.
 
 ## Organize an entire playlist
 
@@ -20,7 +31,7 @@ Choose **Try a sample** to see a fictional library. Sample scans do not enter hi
 
 - Local analysis works with [FFmpeg](https://ffmpeg.org/download.html). No account is required. Fingerprints stay in memory and are used only to suggest comparisons. Comparisons are bounded at 60,000 pairs or 500 suggestions per folder. Very short or silent tracks may have no usable fingerprint.
 - To identify an unknown file, choose **Review → All files**, select it, then expand **Identify recording & find album details**. Optional [AcoustID identification](https://acoustid.org/webservice) needs [Chromaprint](https://acoustid.org/chromaprint) (`fpcalc.exe` next to Needle.exe or FPCALC_PATH), an [application key](https://acoustid.org/new-application) and a [user key](https://acoustid.org/api-key). This sends the calculated fingerprint, duration and keys to AcoustID. The app does not store keys in the database. Review the suggested recording before using it.
-- **Fill missing tags** sends playlist artist and title to [MusicBrainz](https://musicbrainz.org/doc/MusicBrainz_API). Further requests use verified recording and album IDs. Optional **Save album covers** uses [Cover Art Archive](https://musicbrainz.org/doc/Cover_Art_Archive/API) and only saves `cover.jpg` inside a matching album folder. Conflicting releases and existing artwork are skipped.
+- Under **Album and artwork options**, **Fill missing tags** sends playlist artist and title to [MusicBrainz](https://musicbrainz.org/doc/MusicBrainz_API). Further requests use verified recording and album IDs. Optional **Save album covers** uses [Cover Art Archive](https://musicbrainz.org/doc/Cover_Art_Archive/API) and only saves `cover.jpg` inside a matching album folder. Conflicting releases and existing artwork are skipped.
 - For a specific release, use **Discogs** and enter its release ID or URL. For **VGMdb**, paste labeled metadata such as Album, Release Date, Composer and Catalog Number, one per line. The VGMdb import is local. Check provider results before saving. Third-party services can be blocked or unavailable.
 
 This application uses Discogs’ API but is not affiliated with, sponsored or endorsed by Discogs. ‘Discogs’ is a trademark of Zink Media, LLC. See the [Discogs API terms](https://support.discogs.com/hc/en-us/articles/360009334593-API-Terms-of-Use).
@@ -31,7 +42,7 @@ This application uses Discogs’ API but is not affiliated with, sponsored or en
 
 ## Scan for free without connecting Google
 
-1. In YouTube or YouTube Music, select the playlist rows you want and copy them. In **Paste list**, press Ctrl+V. Check the extracted titles before scanning. If your browser copies only the visible rows, paste in batches. Keep one track per line, preferably `Artist - Title`. You can also type titles or import a UTF-8 TXT, CSV or TSV file. A CSV needs a header such as `Artist,Title`.
+1. Select **Check playlist**. In YouTube or YouTube Music, select the playlist rows you want and copy them. In **Paste list**, press Ctrl+V. Check the extracted titles before scanning. If your browser copies only the visible rows, paste in batches. Keep one track per line, preferably `Artist - Title`. You can also type titles or import a UTF-8 TXT, CSV or TSV file. A CSV needs a header such as `Artist,Title`.
 2. Choose **This PC** and **Browse folders**. Select a local folder or your existing [Google Drive for desktop](https://support.google.com/a/users/answer/13022292?hl=en) folder in File Explorer. Let Drive finish syncing. If you have no local folder, choose **Paste filenames** and provide one filename or path per line, including the extension. Needle only compares the names you provide and never opens pasted paths.
 3. Select **Scan library**. Needle checks the selected folder and every level of its subfolders. The report counts the subfolders visited, including empty ones. Select a drive-letter path. Network paths, junctions and symbolic links are excluded. The scanner stops if it cannot read a directory or finds no recognized media.
 
@@ -57,7 +68,7 @@ If setup fails, check that you downloaded the Desktop app JSON, selected the pro
 
 ## Read the report
 
-- **Missing** means the scan found no matching filename, or you rejected the suggestions. Select **Find releases** for search options. The Nyaa shortcut opens a browser search.
+- **Missing** means the scan found no matching filename, or you rejected the suggestions. Select **Find releases** to search. Expand **Browser searches** for Nyaa and other sites.
 - **Found** uses a video ID in a filename or strong title and artist evidence. The checker uses filenames and playlist metadata. It cannot verify audio contents or identify arbitrary filenames.
 - **Review** includes uncertain artists, reordered words, phonetic spellings and alternate recordings. Compare the suggested paths, then confirm a match or mark the track as missing. Undo a decision from the track details.
 - **Duplicates** are multiple matching filenames. They can include different formats or editions. No files are changed.
@@ -68,13 +79,13 @@ If setup fails, check that you downloaded the Desktop app JSON, selected the pro
 
 Type words in any order in **Filter tracks** to search across the playlist title, artist, album, channel, saved terms and candidate filenames. Filtering stays on this PC.
 
-1. For a missing track, select **Find releases**. Try an editable suggestion or type your own keywords. Needle strips common video labels, keeps recording versions and suggests alternatives from available artist names, kana readings, bilingual titles, album names and show credits. It leaves unknown kanji readings and translations alone.
+1. For a missing track, select **Find releases**. Type your own keywords or open **Search options** for suggested terms, sources and filters. Needle strips common video labels, keeps recording versions and suggests alternatives from available artist names, kana readings, bilingual titles, album names and show credits. It leaves unknown kanji readings and translations alone.
 2. Choose **Free music only** to check [Internet Archive](https://archive.org/) and [Openverse](https://openverse.org/) for audio labeled Creative Commons or public domain. **Torrents only** searches [Nyaa](https://github.com/nyaadevs/nyaa/blob/master/nyaa/templates/rss.xml) audio listings and Archive items marked with the [Archive BitTorrent format](https://archivesupport.zendesk.com/hc/en-us/articles/360004715251-Archive-BitTorrents). The quality filter applies to Nyaa. **Search all** checks all three services plus [MusicBrainz](https://musicbrainz.org/doc/MusicBrainz_API/Search) for song information and album tracklists. You can also choose one service.
 3. **Broaden search** tries the current terms and up to two distinct alternatives, including album names or alternate titles from matching catalog entries. Expand **Searches** to see which terms ran. Strong, possible and weak matches include reasons. Matching entries share a result when artist, title and album agree. Use **Tracklist** to inspect returned album tracks where available. A result never marks a local file as found. Needle never downloads media, magnets or torrent files.
 4. **Remember on this PC** saves a preferred search per track and up to eight aliases per artist. Saved aliases also help the next local scan. **Forget search** restores the default keywords for that track. To remove shared aliases, clear the field and save.
 5. **Search missing tracks** lets you select up to ten distinct missing tracks on the current page and run their displayed queries sequentially. Stop at any time. Open **Find releases** on each row to see results for this report session.
 
-Browser links offer more options, including [Free Music Archive](https://freemusicarchive.org/about), Jamendo, [SoundCloud](https://help.soundcloud.com/hc/en-us/articles/115003448787-Downloading-tracks), Wikimedia Commons, [Etree](https://www.etree.org/) and [Live Music Archive](https://archivesupport.zendesk.com/hc/en-us/articles/360016553532-Live-Music-Archive-etree-org). Search results can include recordings without a free download. Check availability and permission on the source page. If a site's search opens blank, paste the keywords into its search field.
+**Browser searches** offers more options, including [Free Music Archive](https://freemusicarchive.org/about), Jamendo, [SoundCloud](https://help.soundcloud.com/hc/en-us/articles/115003448787-Downloading-tracks), Wikimedia Commons, [Etree](https://www.etree.org/) and [Live Music Archive](https://archivesupport.zendesk.com/hc/en-us/articles/360016553532-Live-Music-Archive-etree-org). Search results can include recordings without a free download. Check availability and permission on the source page. If a site's search opens blank, paste the keywords into its search field.
 
 ## Find a YouTube link and organize a recording
 
@@ -88,7 +99,7 @@ Needle creates a separate file such as `North/Evening/1-03 - North - Harbor.m4a`
 
 ## Choose a filename manually
 
-1. On a missing track in your own scan, open **Find releases → Convert local file**. This section also expands after an empty search. You can use it offline without running a release search first.
+1. Open **Check playlist**, scan your library, then select **Find releases → Convert local file** for a missing track. You can use it offline without running a release search.
 2. Choose MP3 for a smaller file or FLAC for a lossless copy of the decoded audio. FLAC cannot restore detail already lost to compression. Choose a local audio or video file you own or have permission to convert. For [your own YouTube uploads](https://support.google.com/youtube/answer/56100?hl=en), use YouTube Studio → Content → Menu → Download to save the video first. Needle does not import audio from a URL.
 3. Pick a new filename in your music folder. This option keeps recognized file tags without adding playlist metadata. Run **Scan library** again to include the new copy.
 
