@@ -10,10 +10,9 @@ import catalogs
 
 RECORDING = "18d7e002-e45e-420c-8b31-0182dd603ccb"
 RELEASE = "0008001b-79a4-49f3-a9d5-737819989ad1"
-SONG = {"kind": "song", "trackName": "Harbor", "artistName": "North",
-        "collectionName": "Coast", "collectionId": 102, "trackId": 204,
-        "trackViewUrl": "https://example.com/invalid", "previewUrl": "https://example.com/music.m4a",
-        "releaseDate": "2020-04-12T12:00:00Z"}
+SONG = {"identifier": "north_Harbor-1.0", "mediatype": "audio", "title": "Harbor",
+        "creator": "North", "licenseurl": "https://creativecommons.org/licenses/by-sa/4.0/",
+        "format": ["VBR MP3", "Metadata", "Archive BitTorrent"], "date": "2020-04-12T12:00:00Z"}
 
 
 class CatalogTests(unittest.TestCase):
@@ -25,7 +24,7 @@ class CatalogTests(unittest.TestCase):
         self.response = self.conn.getresponse.return_value
         self.response.status = 200
         self.response.headers.get_content_type.return_value = "application/json"
-        self.enterContext(patch.dict(catalogs._NEXT, musicbrainz=0, itunes=0))
+        self.enterContext(patch.dict(catalogs._NEXT, musicbrainz=0, archive=0))
         self.enterContext(patch("catalogs.time.monotonic", return_value=100.0))
         self.sleep = self.enterContext(patch("catalogs.time.sleep"))
 
@@ -83,54 +82,95 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual(path, "/ws/2/release/" + RELEASE)
         self.assertEqual(params["inc"], ["recordings artist-credits"])
 
-    def test_itunes_region_urls_and_metadata_only(self):
-        self.response.headers.get_content_type.return_value = "text/javascript"
-        self.reply({"results": [SONG, dict(SONG, kind="music-video"), dict(SONG, trackId="../../invalid")]})
-        row, = catalogs.search("itunes", "North & Harbor?country=GB", "us")
-        self.assertEqual(row, dict(title="Harbor", artist="North", album="Coast", albumId="102",
-                                   url="https://music.apple.com/us/album/102?i=204", aliases=[], date="2020-04-12"))
-        self.connect.assert_called_once_with("itunes.apple.com", timeout=8)
+    def test_archive_returns_only_validated_item_pages_and_quotes_all_keywords(self):
+        self.reply({"response": {"docs": [dict(SONG, url="https://example.com/file.torrent"), SONG]}})
+        row, = catalogs.search("archive", 'North & Harbor") OR mediatype:movies')
+        self.assertEqual(row, dict(title="Harbor", artist="North", album="", albumId="",
+                                   url="https://archive.org/details/north_Harbor-1.0", torrent=True,
+                                   aliases=[], date="2020-04-12", license="CC BY-SA 4.0"))
+        self.connect.assert_called_once_with("archive.org", timeout=8)
         path, params = self.request()
-        self.assertEqual(path, "/search")
-        self.assertEqual(params["country"], ["US"])
-        self.assertEqual(params["term"], ["North & Harbor?country=GB"])
-        self.assertEqual(params["entity"], ["song"])
+        self.assertEqual(path, "/advancedsearch.php")
+        self.assertEqual(params["output"], ["json"])
+        self.assertEqual(params["rows"], ["25"])
+        self.assertIn("format", params["fl[]"])
+        self.assertIn("licenseurl", params["fl[]"])
+        self.assertIn("access-restricted-item", params["fl[]"])
+        self.assertIn("mediatype:audio", params["q"][0])
+        self.assertIn("licenseurl:http*creativecommons.org*", params["q"][0])
+        self.assertIn("-access-restricted-item:true", params["q"][0])
+        self.assertIn('"North" AND "Harbor" AND "OR" AND "mediatype" AND "movies"', params["q"][0])
+        self.assertNotIn("Archive BitTorrent", params["q"][0])
         self.conn.request.assert_called_once()
 
-    def test_itunes_tracklist_stays_within_selected_album_and_sorts_disc_then_track(self):
-        self.reply({"results": [
-            {"wrapperType": "collection", "collectionId": 102},
-            dict(SONG, trackName="Encore", discNumber=2, trackNumber=1),
-            dict(SONG, trackName="Open", discNumber=1, trackNumber=1),
-            dict(SONG, trackNumber=2), dict(SONG, collectionId=103),
-        ]})
-        self.assertEqual(catalogs.tracklist("itunes", "102"), ["North — Open", "North — Harbor", "North — Encore"])
-        path, params = self.request()
-        self.assertEqual(path, "/lookup")
-        self.assertEqual(params["id"], ["102"])
-        self.assertEqual(params["country"], ["JP"])
+    def test_torrent_filter_requires_exact_format_even_if_server_ignores_it(self):
+        self.reply({"response": {"docs": [
+            dict(SONG, identifier="music-1", format="FLAC"),
+            dict(SONG, identifier="music-2", format=["Ogg Vorbis", "Archive BitTorrent (unavailable)"]),
+            SONG,
+        ]}})
+        normal = catalogs.search("archive", "Harbor")
+        self.assertEqual([r["torrent"] for r in normal], [False, False, True])
+        self.assertEqual(catalogs.search("archive_torrents", "Harbor"), [normal[-1]])
+        self.assertIn('format:"Archive BitTorrent"', self.request()[1]["q"][0])
 
-    def test_cache_isolated_by_country_and_mutation_and_clearable(self):
-        self.reply({"results": [SONG]})
-        catalogs.search("itunes", "Harbor")[0]["title"] = "Changed by caller"
-        row, = catalogs.search("itunes", " Harbor ")
+    def test_archive_refuses_unlicensed_restricted_non_audio_or_malformed_entries(self):
+        bad = [dict(SONG, licenseurl=license_url) for license_url in (
+            "", None, "https://creativecommons.org.invalid/licenses/by/4.0/",
+            "https://example.com/creativecommons.org/licenses/by/4.0/",
+            "https://creativecommons.org/about/", "https://creativecommons.org/licenses/by/4.0/../",
+        )]
+        bad.extend(dict(SONG, identifier=item) for item in (
+            "https://example.com/item", "../item", "music#1", "item?other", "a" * 101))
+        bad.extend([dict(SONG, **{"access-restricted-item": "true"}),
+                    dict(SONG, **{"access-restricted-item": True}),
+                    dict(SONG, mediatype="movies"), dict(SONG, format=["Archive BitTorrent", "Metadata"]),
+                    dict(SONG, format=["MP3 Sample", "Flac FingerPrint", "Ogg Video", "VBR M3U"])])
+        self.reply({"response": {"docs": bad}})
+        self.assertEqual(catalogs.search("archive", "Harbor"), [])
+
+    def test_archive_public_domain_and_ported_cc_licenses_and_multiple_creators(self):
+        licenses = ["http://creativecommons.org/publicdomain/zero/1.0/",
+                    "https://creativecommons.org/publicdomain/mark/1.0",
+                    "http://creativecommons.org/licenses/publicdomain/",
+                    "https://creativecommons.org/licenses/by-nc-nd/3.0/it/"]
+        self.reply({"response": {"docs": [
+            dict(SONG, identifier=f"music-{i}", licenseurl=url, creator=["North", "East"])
+            for i, url in enumerate(licenses)]}})
+        rows = catalogs.search("archive", "North")
+        self.assertEqual([r["artist"] for r in rows], ["North, East"] * len(licenses))
+        self.assertEqual([r["license"] for r in rows], [
+            "CC0 1.0", "Public Domain Mark 1.0", "Public domain", "CC BY-NC-ND 3.0 IT"])
+
+    def test_archive_full_audio_format_labels(self):
+        formats = ["Windows Media Audio", "WAVE", "Ogg Vorbis", "VBR MP3", "Shorten",
+                   "MP3", "Flac", "AIFF", "Advanced Audio Coding", "128Kbps MP3"]
+        self.reply({"response": {"docs": [
+            dict(SONG, identifier=f"audio-{i}", format=fmt, licenseurl=[SONG["licenseurl"]])
+            for i, fmt in enumerate(formats)]}})
+        self.assertEqual(len(catalogs.search("archive", "Harbor")), len(formats))
+
+    def test_cache_isolated_by_mode_and_mutation_but_shares_rate_limit(self):
+        self.reply({"response": {"docs": [SONG]}})
+        catalogs.search("archive", "Harbor")[0]["title"] = "Changed by caller"
+        row, = catalogs.search("archive", " Harbor ")
         self.assertEqual(row["title"], "Harbor")
         self.assertEqual(self.conn.request.call_count, 1)
         self.sleep.assert_not_called()
-        catalogs.search("itunes", "Harbor", "GB")
+        catalogs.search("archive_torrents", "Harbor")
         self.assertEqual(self.conn.request.call_count, 2)
         self.assertGreaterEqual(self.sleep.call_args.args[0], 3)
         catalogs.clear_cache()
-        catalogs.search("itunes", "Harbor")
+        catalogs.search("archive", "Harbor")
         self.assertEqual(self.conn.request.call_count, 3)
 
     def test_bad_input_never_sent(self):
-        for args in [("invalid", "x"), ("itunes", "x", "JP&limit=99"),
-                     ("itunes", []), ("musicbrainz", " "), ("itunes", "a" * 513)]:
+        for args in [("invalid", "x"), ("archive", "(*)"), ("archive", []),
+                     ("musicbrainz", " "), ("archive_torrents", "a" * 513)]:
             with self.assertRaises(ValueError):
                 catalogs.search(*args)
-        for args in [("musicbrainz", "https://example.com"), ("itunes", "102?x"),
-                     ("musicbrainz", RELEASE + "/"), ("itunes", 123)]:
+        for args in [("musicbrainz", "https://example.com"), ("archive", RELEASE),
+                     ("musicbrainz", RELEASE + "/"), ("archive_torrents", 123)]:
             with self.assertRaises(ValueError):
                 catalogs.tracklist(*args)
         self.connect.assert_not_called()
@@ -147,12 +187,12 @@ class CatalogTests(unittest.TestCase):
     def test_errors_do_not_follow_redirects_or_expose_payloads(self):
         self.response.status = 302
         with self.assertRaisesRegex(ValueError, "302"):
-            catalogs.search("itunes", "Harbor")
+            catalogs.search("archive", "Harbor")
         self.conn.request.assert_called_once()
         self.response.status = 200
         self.response.headers.get_content_type.return_value = "audio/mpeg"
         with self.assertRaisesRegex(ValueError, "catalog data"):
-            catalogs.search("itunes", "Harbor")
+            catalogs.search("archive", "Harbor")
         self.response.read.assert_not_called()
         self.conn.getresponse.side_effect = TimeoutError("private data")
         with self.assertRaisesRegex(ValueError, "Could not reach MusicBrainz") as caught:

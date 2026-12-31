@@ -34,7 +34,18 @@ dialog:has(.discovery) .trackTitle p{margin:6px 0 0}
 .releaseLinks a{min-height:28px;gap:3px;text-decoration:none;font-size:13px}
 .releaseLinks a:hover{text-decoration:underline}
 .releaseLinks a .lucide{height:14px;width:14px}
-.manualLinks{margin-top:12px}
+.manualLinks{margin-top:16px;padding:12px 15px;background:var(--pale);border-radius:12px}
+.localConverter{margin-top:14px;padding:8px 14px;border:1px solid var(--line);border-radius:12px}
+.localConverter summary{color:var(--ink);font-size:14px}
+.localConverter .hint a{font-size:inherit}
+.localConverter select{width:112px}
+.localConverter .controls button{min-width:0;white-space:normal;padding:8px 12px}
+.localConverter [role=status]{font-size:14px;color:var(--ink)}
+.linkGroup{display:grid;grid-template-columns:106px minmax(0,1fr);gap:6px;align-items:start;font-size:13px}
+.linkGroup b{line-height:28px;font-weight:600}
+.linkGroup+.linkGroup{border-top:1px solid var(--line);padding-top:6px;margin-top:6px}
+.manualLinks .releaseLinks{gap:0 14px}
+.modal .manualLinks>.hint{margin:8px 0 0}
 .releaseResults{border-top:1px solid var(--line);padding-top:14px;margin-top:14px}
 .releaseResults>.row{flex-wrap:wrap;align-items:flex-start}
 .releaseResults h3{margin:4px 0}
@@ -62,11 +73,12 @@ dialog:has(.discovery) .trackTitle p{margin:6px 0 0}
  .discovery .controls{gap:10px}
  .discovery .controls .primary,.discovery .controls .outline{padding-inline:10px;font-size:14px}
  .resultHeading{flex-direction:column-reverse;gap:6px}
- .releaseOptions label{flex-basis:120px}
- .releaseOptions label:first-child:has(~ label:nth-child(3)){flex-basis:100%}
+ .releaseOptions label{flex-basis:100%}
+ .localConverter select{width:100%}
+ .localConverter .controls button{flex-basis:100%}
  .releaseOptions select{font-size:13px;padding-inline:6px}
- .manualLinks{column-gap:12px}
- .manualLinks .hint{width:100%}
+ .linkGroup{display:block}
+ .manualLinks .releaseLinks{column-gap:12px}
  .releaseLinks a{min-height:34px}
  .release{padding:12px}
  .batchNote .outline{width:100%}

@@ -14,15 +14,16 @@ def recording(title="Station", artist="Aki", album="Eastbound", **more):
 class DiscoveryTests(unittest.TestCase):
     def setUp(self):
         self.catalog = self.enterContext(patch.object(discovery.catalogs, "search", return_value=[]))
+        self.openverse = self.enterContext(patch.object(discovery.openverse, "search", return_value=[]))
         self.nyaa = self.enterContext(patch.object(discovery.releases, "lookup", return_value=[]))
         self.track = dict(title="Station (Official Audio)", artist="Aki", channel="Music Label")
-        self.body = dict(track=self.track, source="all", query="Aki Station", quality="lossless", country="US")
+        self.body = dict(track=self.track, source="all", query="Aki Station", quality="lossless")
 
     def search(self, **options):
         return discovery.discover(self.body | options)
 
     def test_sources_are_independent_and_do_not_receive_local_metadata(self):
-        self.catalog.side_effect = lambda name, query, country: [recording()] if name == 'musicbrainz' else []
+        self.catalog.side_effect = lambda name, query: [recording()] if name == 'musicbrainz' else []
         self.nyaa.side_effect = ValueError("Nyaa timed out.")
         result = self.search(query="custom terms", track=self.track | {"path": "private", "aliases": ["Other"]})
         self.assertEqual(result["errors"], ["Nyaa timed out."])
@@ -30,7 +31,8 @@ class DiscoveryTests(unittest.TestCase):
         self.assertEqual(result["searched"], ["custom terms"])
         self.nyaa.assert_called_once_with("custom terms", "lossless")
         self.assertCountEqual([a.args for a in self.catalog.call_args_list],
-                              [(s, "custom terms", "US") for s in ("musicbrainz", "itunes")])
+                              [(s, "custom terms") for s in ("musicbrainz", "archive")])
+        self.openverse.assert_called_once_with("custom terms")
 
     def test_selected_provider_only_and_empty_is_not_an_error(self):
         result = self.search(source="nyaa")
@@ -39,20 +41,44 @@ class DiscoveryTests(unittest.TestCase):
         self.catalog.assert_not_called()
         self.nyaa.assert_called_once()
         self.nyaa.reset_mock()
-        self.search(source="itunes")
-        self.catalog.assert_called_once_with("itunes", "Aki Station", "US")
+        self.search(source="archive")
+        self.catalog.assert_called_once_with("archive", "Aki Station")
+        self.openverse.assert_not_called()
         self.nyaa.assert_not_called()
+
+    def test_torrents_use_only_torrent_providers_and_keep_links_to_detail_pages(self):
+        self.catalog.return_value = [recording() | dict(url="https://archive.org/details/artist", torrent=True,
+                                                         albumId="", license="CC BY")]
+        self.nyaa.return_value = [dict(title="Aki Station", url="https://nyaa.si/view/42")]
+        results = self.search(source="torrents")["results"]
+        self.catalog.assert_called_once_with("archive_torrents", "Aki Station")
+        self.openverse.assert_not_called()
+        self.nyaa.assert_called_once_with("Aki Station", "lossless")
+        self.assertEqual([r["links"][0]["source"] for r in results], ["archive", "nyaa"])
+        self.assertTrue(all(r["links"][0]["torrent"] for r in results))
+        self.assertEqual(results[0]["links"][0]["license"], "CC BY")
+
+    def test_free_music_skips_metadata_and_nyaa_and_keeps_working_sources(self):
+        self.catalog.side_effect = ValueError("Internet Archive unavailable")
+        self.openverse.return_value = [recording() | dict(url="https://openverse.org/audio/xyz/",
+                                                           albumId="", license="CC0")]
+        result = self.search(source="free")
+        self.catalog.assert_called_once_with("archive", "Aki Station")
+        self.nyaa.assert_not_called()
+        self.assertEqual(result["errors"], ["Internet Archive unavailable"])
+        self.assertEqual(result["results"][0]["links"][0]["source"], "openverse")
+        self.assertEqual(result["results"][0]["links"][0]["license"], "CC0")
 
     def test_rank_version_artist_spelling_and_deduplicate_across_providers(self):
         self.catalog.side_effect = lambda name, *_: (
             [recording(artist="Other"), recording("Station (Live)"), recording("Staton"),
              recording("Station 2"), recording(), recording()]
-            if name == "musicbrainz" else [recording() | {"url": "https://music.apple.com/us/album/3?i=1"}])
+            if name == "musicbrainz" else [recording() | {"url": "https://archive.org/details/Station","albumId":""}])
         self.nyaa.return_value = [dict(title="Aki - Eastbound [FLAC]", url="https://nyaa.si/view/1")]
         rows = self.search()["results"]
         self.assertEqual(len(rows), 6)
         self.assertEqual(rows[0]["level"], "strong")
-        self.assertEqual([link["source"] for link in rows[0]["links"]], ["musicbrainz", "itunes"])
+        self.assertEqual([link["source"] for link in rows[0]["links"]], ["archive", "musicbrainz"])
         self.assertTrue(all(row["reason"] for row in rows))
         levels = {(r["artist"], r["title"]):r["level"] for r in rows}
         self.assertEqual(levels["Aki", "Station (Live)"], "possible")
@@ -85,6 +111,7 @@ class DiscoveryTests(unittest.TestCase):
                              query="Aki Station Live", broaden=True)
         self.assertEqual(result["searched"], ["Aki Station Live", "Aki Station", "Aki Eastbound"])
         self.nyaa.assert_called_once()
+        self.openverse.assert_called_once_with("Aki Station Live")
         self.assertEqual(len(result["errors"]), 1)
 
     def test_artist_aliases_kana_reordering_and_version_do_not_become_strong(self):
@@ -98,15 +125,16 @@ class DiscoveryTests(unittest.TestCase):
         ]:
             with self.subTest(track=track):
                 self.catalog.return_value = [recording(title)]
-                results = self.search(track=track, source="itunes")["results"]
+                results = self.search(track=track, source="musicbrainz")["results"]
                 self.assertEqual(results[0]["level"], "possible")
 
     def test_reject_invalid_input_before_any_search(self):
-        for bad in [dict(query=" "), dict(source="else"), dict(country="??"), dict(quality="HD"),
+        for bad in [dict(query=" "), dict(source="else"), dict(source="itunes"), dict(quality="HD"),
                     dict(track=None), dict(track={"title": "A", "aliases": ["x"] * 9})]:
             with self.assertRaises(ValueError):
                 self.search(**bad)
         self.catalog.assert_not_called()
+        self.openverse.assert_not_called()
         self.nyaa.assert_not_called()
 
     def test_slow_provider_does_not_block_other_results(self):

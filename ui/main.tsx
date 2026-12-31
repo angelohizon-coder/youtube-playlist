@@ -31,6 +31,7 @@ function App(){
  const [song,setSong]=useState<Song|null>(null)
  const [dialog,setDialog]=useState<Dialog>(null)
  const [busy,setBusy]=useState('')
+ const [converting,setConverting]=useState(false)
  const [error,setError]=useState('')
  const [dark,setDark]=useState(false)
  const [config,setConfig]=useState('')
@@ -196,9 +197,9 @@ function App(){
        setReport(await request('report',{id:h.id}));setReportPage(p=>p+1);window.scrollTo(0,0)
      })}><ListMusic/><b>{h.name}</b><span>{h.total} tracks · {h.missing} missing</span><time>{fmt(h.created)}</time><ChevronRight/></button>)}
    </section>}
-   <footer className="row between"><span>Needle 1.2.0 · Stored on this PC</span><button className="text" disabled={!!busy} onClick={()=>show('quit')}><Power/>Quit Needle</button></footer>
+   <footer className="row between"><span>Needle 1.3.0 · Stored on this PC</span><button className="text" disabled={!!busy} onClick={()=>show('quit')}><Power/>Quit Needle</button></footer>
   </main>
-  {dialog&&<Modal title={{connect:'Connect Google',settings:'Settings',list:'Your playlists',song:song?.status==='missing'?'Find releases':'Track details',quit:'Quit Needle?'}[dialog]} locked={!!busy} close={close}>
+  {dialog&&<Modal title={{connect:'Connect Google',settings:'Settings',list:'Your playlists',song:song?.status==='missing'?'Find releases':'Track details',quit:'Quit Needle?'}[dialog]} locked={!!busy||converting} close={close}>
     {dialog==='connect'&&<>
       <p>Optional for direct account access. If Google asks for payment details, close setup and use Paste list with This PC or Paste filenames.</p>
       <ol>
@@ -226,6 +227,7 @@ function App(){
         update({link:links.join(' '),name:links.length===1?o.title:''});close()
       }}><ListMusic/>{o.title}<ChevronRight/></button>)}</>}
     {dialog==='song'&&song&&report&&<TrackDetails song={song} demo={report.demo} disabled={!!busy}
+     onConverting={setConverting}
      onSaved={async()=>{setReport(await request<Report>('report',{id:report.id}))}}
      decide={pick=>run('Saving decision…',async()=>{
       setReport(await request('report',{id:report.id,decision:{key:song.key,pick}}))
@@ -237,7 +239,7 @@ function App(){
      <h3>Saved on this PC</h3>
      <p>Needle keeps your 10 latest scans for up to 28 days. Confirmed choices carry over when the same files match. Clearing history also removes saved inputs, choices, searches and artist aliases.</p>
      <button className="outline" onClick={()=>clear(false)}>Clear history</button>
-     <h3>Search privacy</h3><p>Scans never contact release sites. Search sends your keywords to the selected sources, with the iTunes storefront or Nyaa category where applicable. Broaden search tries additional keywords. Tracklists use album IDs. Search links open in your browser.</p>
+     <h3>Search privacy</h3><p>Scans never contact release sites. Search sends keywords to your selected sources, including audio filters where applicable. Broaden search tries additional keywords. Tracklists send album IDs to MusicBrainz. Search links open in your browser.</p>
      <details className="optional"><summary>Optional Google API access{info.connected?' · Connected':''}</summary>
       <p>{!info.connected?'Only for direct access to private playlists or Drive through a Google Cloud project.':info.drive?'YouTube and Drive metadata connected.':'YouTube connected.'}</p>
       <div className="row controls"><button className="outline" onClick={()=>show('connect')}>{info.connected?'Reconnect':'Connect Google'}</button>

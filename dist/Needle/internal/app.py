@@ -11,6 +11,7 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+import conversion
 import discovery
 import google_api
 import releases
@@ -57,6 +58,10 @@ class AppServer(ThreadingHTTPServer):
             return {}
         if action == 'folder':
             return {'folder': choose_folder()}
+        if action == 'convert':
+            if set(body) != {'format'} or body['format'] not in ('mp3', 'flac'):
+                raise ValueError("Choose MP3 or FLAC and select your file in Windows.")
+            return conversion.convert(body['format'])
         if action == 'connect':
             return self.lib.connect(body['config'], body['drive'] is True)
         if action == 'clear':

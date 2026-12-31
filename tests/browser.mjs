@@ -99,34 +99,57 @@ try{
  await field.fill('坂 & Sound')
  await page.getByLabel('Audio quality').selectOption('lossless')
  const manual=page.locator('.manualLinks')
- assert.equal(await manual.getByRole('link').count(),6)
+ await shot('free-sources')
+ assert.equal(await manual.getByRole('link').count(),13)
+ assert.equal(await page.getByText(/iTunes|Bandcamp/).count(),0)
+ const manualURL=async name=>new URL(await manual.getByRole('link',{name,exact:true}).getAttribute('href'))
  const href=new URL(await manual.getByRole('link',{name:'Nyaa'}).getAttribute('href'))
  assert.equal(href.hostname,'nyaa.si')
  assert.equal(href.searchParams.get('q'),'坂 & Sound')
  assert.equal(href.searchParams.get('c'),'2_1')
- for(const name of ['Google','VGMdb','Bandcamp']){
-   const link=new URL(await manual.getByRole('link',{name}).getAttribute('href'))
+ for(const name of ['VGMdb','Jamendo','Openverse']){
+   const link=await manualURL(name)
    assert.equal(link.searchParams.get('q'),'坂 & Sound')
  }
+ assert.equal((await manualURL('Free Music Archive')).searchParams.get('quicksearch'),'坂 & Sound')
+ assert.equal((await manualURL('SoundCloud')).searchParams.get('q'),'坂 & Sound free download')
+ assert.equal((await manualURL('Wikimedia Commons')).searchParams.get('search'),'坂 & Sound')
+ assert.equal((await manualURL('Etree')).searchParams.get('searchzz'),'坂 & Sound')
+ assert((await manualURL('Internet Archive')).searchParams.get('query').includes('licenseurl:'))
+ for(const name of ['Archive torrents','Live Music Archive']){
+   const query=(await manualURL(name)).searchParams.get('query')
+   assert(query.includes('format:"Archive BitTorrent"')&&query.includes('"坂" AND "Sound"'))
+ }
  const lookups=[]
+ const conversions=[]
+ await page.route('**/api/convert',route=>{
+   conversions.push(route.request().postDataJSON())
+   if(conversions.length===1)return route.fulfill({json:{}})
+   if(conversions.length===2)return route.fulfill({status:400,json:{error:'That file already exists.'}})
+   return route.fulfill({json:{path:'C:\\Music\\Aki - Origami.flac'}})
+ })
  await page.route('**/api/discover',route=>{
    const body=route.request().postDataJSON()
    lookups.push(body)
+   if(body.query==='No results case'){
+     return route.fulfill({json:{searched:[body.query],variants:[],results:[],errors:[]}})
+   }
    if(lookups.length===1){
      return route.fulfill({status:400,json:{error:'Could not reach Nyaa. Check your connection or try again later.'}})
    }
    const nyaa=body.source==='nyaa'
-   const links=nyaa?[{source:'nyaa',url:'https://nyaa.si/view/123'}]:[
-     {source:'itunes',url:'https://music.apple.com/us/album/345?i=123',albumId:'345'}]
+   const links=nyaa?[{source:'nyaa',url:'https://nyaa.si/view/123',torrent:true}]:[
+     {source:'archive',url:'https://archive.org/details/station',license:'CC BY 4.0',torrent:body.source==='torrents'}]
+   if(body.source==='all')links.push({source:'musicbrainz',url:'https://musicbrainz.org/release/345',albumId:'345'})
    return route.fulfill({json:{
      searched:body.broaden?[body.query,'Kiri Club Album']: [body.query],variants:['Kiri Club Album'],
-     errors:nyaa?[]:['MusicBrainz timed out.'],
+     errors:body.source==='all'?['Openverse timed out.']:[],
      results:[{title:nyaa?'Synthetic release':body.track.title,artist:body.track.artist,
        album:nyaa?'':'Album',date:'2026-01-01',level:nyaa?'possible':'strong',reason:'Synthetic reason',links}]
    }})
  })
  await page.route('**/api/tracklist',route=>{
-   assert.deepEqual(route.request().postDataJSON(),{source:'itunes',albumId:'345',country:'US'})
+   assert.deepEqual(route.request().postDataJSON(),{source:'musicbrainz',albumId:'345'})
    return route.fulfill({json:['Kiri Club — Slow Parade','Kiri Club — Others']})
  })
  await page.getByLabel('Search source').selectOption('nyaa')
@@ -137,10 +160,20 @@ try{
  assert.equal(await manual.getByRole('link',{name:'Nyaa'}).getAttribute('href'),href.href)
  await click('Search Nyaa')
  await page.getByText('Synthetic release').waitFor()
+ await page.getByLabel('Search source').selectOption('torrents')
+ await click('Search torrents')
+ await page.getByRole('link',{name:/Internet Archive · CC BY 4.0 · Torrent listing/}).waitFor()
+ assert.equal(lookups.at(-1).source,'torrents')
+ assert.equal(lookups.at(-1).quality,'lossless')
+ await page.getByLabel('Search source').selectOption('free')
+ assert.equal(await page.getByLabel('Audio quality').count(),0)
+ await click('Search free music')
+ await page.getByRole('link',{name:'Internet Archive · CC BY 4.0'}).waitFor()
+ assert.equal(lookups.at(-1).source,'free')
+ assert(!('country' in lookups.at(-1)))
  await page.getByLabel('Search source').selectOption('all')
- await page.getByLabel('iTunes storefront').selectOption('US')
  await click('Search all')
- await page.getByText('MusicBrainz timed out.').waitFor()
+ await page.getByText('Openverse timed out.').waitFor()
  await click('Broaden search')
  await page.getByText('Searches (2)').click()
  assert.equal(lookups.at(-1).broaden,true)
@@ -153,11 +186,13 @@ try{
  assert.equal(await page.locator('.track').count(),1)
  await page.getByLabel('Filter tracks').fill('')
  await click('Search missing tracks')
+ await page.getByLabel('Search source').selectOption('torrents')
  await page.locator('.batchTracks input').last().uncheck()
  const before=lookups.length
  await click('Start search')
  await page.getByText(/Search complete/).waitFor()
  assert.equal(lookups.length-before,2)
+ assert(lookups.slice(before).every(body=>body.source==='torrents'))
  await click('Close')
  assert.equal(await page.locator('.releaseCount').count(),2)
  await button('Find releases').first().click()
@@ -172,6 +207,27 @@ try{
  await page.getByText('Imported tracks').waitFor()
  await page.getByText(/5 subfolders scanned/).waitFor()
  await click('Find releases')
+ await field.fill('No results case')
+ await click('Search all')
+ await page.getByText('No releases found',{exact:true}).waitFor()
+ await page.locator('.localConverter[open]').waitFor()
+ assert.equal(conversions.length,0)
+ assert.equal(await page.getByLabel('Output format').inputValue(),'mp3')
+ await click('Choose file and save as MP3')
+ await page.getByText('Canceled. No file was saved.').waitFor()
+ await page.getByLabel('Output format').selectOption('flac')
+ await click('Choose file and save as FLAC')
+ await page.getByText('That file already exists.').waitFor()
+ await click('Choose file and save as FLAC')
+ await page.getByText(/Saved C:.*Origami\.flac/).waitFor()
+ await page.waitForFunction(()=>{
+   const el=document.querySelector('.localConverter [role="status"]')
+   return el&&el.getBoundingClientRect().bottom<=el.closest('dialog').getBoundingClientRect().bottom
+ })
+ assert.deepEqual(conversions,[{format:'mp3'},{format:'flac'},{format:'flac'}])
+ await shot('convert')
+ await click('Close')
+ await click('Find releases')
  await page.getByText('Remember on this PC').click()
  await field.fill('Aki Paper')
  await page.getByLabel('Artist aliases',{exact:true}).fill('秋')
@@ -183,7 +239,8 @@ try{
  const file=await download
  const csv=readFileSync(await file.path(),'utf8')
  assert(csv.includes('Origami')&&csv.includes('nyaa.si')&&!csv.includes('Moonlit'))
- assert(csv.includes('Aki Paper')&&csv.includes('musicbrainz.org')&&csv.includes('bandcamp.com'))
+ assert(csv.includes('Aki Paper')&&csv.includes('musicbrainz.org')&&csv.includes('archive.org'))
+ assert(csv.includes('openverse.org')&&csv.includes('soundcloud.com')&&!/bandcamp|itunes|music\.apple\.com/i.test(csv))
  await page.locator('.counts button').filter({hasText:'Review'}).click()
  await click('Compare files')
  await click('Confirm match')
@@ -222,6 +279,12 @@ try{
    return el&&el.getBoundingClientRect().top<el.closest('dialog').getBoundingClientRect().bottom-60
  })
  await shot('phone-lookup')
+ await field.fill('No results case')
+ await click('Search all')
+ await page.locator('.localConverter[open]').waitFor()
+ await page.getByLabel('Output format').selectOption('flac')
+ await page.locator('dialog').evaluate(el=>el.scrollTop=el.scrollHeight)
+ await shot('phone-convert')
  await click('Close')
  await click('Back to scanner')
  page.once('dialog',dialog=>dialog.accept())
@@ -233,7 +296,7 @@ try{
  await page.getByRole('dialog').getByRole('button',{name:'Quit Needle'}).click()
  await page.getByText('Needle has closed.').waitFor()
  assert.deepEqual(problems,[])
- console.log('Passed packaged launcher, clipboard albums, offline scans, optional Google setup guard, mocked multi-source search, failures, tracklists, batch, saved aliases, deep subfolders, CSV, decisions, history, responsive layouts and quit.')
+ console.log('Passed packaged launcher, clipboard albums, offline scans, optional Google setup guard, free and torrent search filters, simulated conversion dialogs, failures, tracklists, batch, saved aliases, deep subfolders, CSV, decisions, history, responsive layouts and quit.')
 } catch(error) {
  if(page){
    console.error((await page.locator('body').innerText()).slice(0,1000))

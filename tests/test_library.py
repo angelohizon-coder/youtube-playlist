@@ -323,16 +323,25 @@ class LocalAPITests(Workspace):
                              (200, []))
             lookup.assert_called_once_with("Meadow", "any")
 
+    def test_conversion_accepts_only_format_and_requires_native_file_chooser(self):
+        with patch.object(app.conversion, "convert", return_value={}) as choose:
+            for payload in ({}, {"format":"aac"}, {"format":"mp3", "url":"https://youtube.com/"},
+                            {"format":"flac", "path":"C:/file.mp4"}, {"format":"mp3", "args":[] }):
+                self.assertEqual(self.request("/api/convert", payload)[0], 400)
+            choose.assert_not_called()
+            self.assertEqual(self.request("/api/convert", {"format":"flac"}), (200, {}))
+            choose.assert_called_once_with("flac")
+
     def test_discovery_routes_and_invalid_requests(self):
         track = dict(title="Meadow", artist="North")
-        body = dict(track=track, query="North Meadow", source="itunes")
+        body = dict(track=track, query="North Meadow", source="archive")
         with patch("catalogs.search", return_value=[]) as search:
             self.assertEqual(self.request("/api/discover", body)[0], 200)
-            search.assert_called_once_with("itunes", "North Meadow", "JP")
+            search.assert_called_once_with("archive", "North Meadow")
         with patch("catalogs.tracklist", return_value=["North — Meadow"]) as listing:
-            self.assertEqual(self.request("/api/tracklist", dict(source="itunes", albumId="12")),
+            self.assertEqual(self.request("/api/tracklist", dict(source="musicbrainz", albumId="12")),
                              (200, ["North — Meadow"]))
-            listing.assert_called_once_with("itunes", "12", "JP")
+            listing.assert_called_once_with("musicbrainz", "12")
         self.assertEqual(self.request("/api/remember", body | {"aliases": ["Norte"]})[0], 200)
         for name in ("discover", "remember", "tracklist"):
             self.assertEqual(self.request("/api/" + name, {})[0], 400)

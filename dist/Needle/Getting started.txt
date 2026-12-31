@@ -1,6 +1,6 @@
 ﻿# Needle
 
-Needle is a free Windows x64 playlist checker. Compare YouTube or YouTube Music tracks with your music filenames on this PC. The default scan works offline without a Google account, API key, Google Cloud project or payment card. Needle never modifies your media.
+Needle is a free Windows x64 playlist checker. Compare YouTube or YouTube Music tracks with your music filenames on this PC. The default scan works offline without a Google account, API key, Google Cloud project or payment card. Scans leave your files untouched. Optional conversion saves a separate file.
 
 ## Open the app
 
@@ -44,10 +44,19 @@ If setup fails, check that you downloaded the Desktop app JSON, selected the pro
 Type words in any order in Filter tracks to search across the playlist title, artist, album, channel, saved terms and candidate filenames. Filtering stays on this PC.
 
 1. For a missing track, select Find releases. Try an editable suggestion or type your own keywords. Needle strips common video labels, keeps recording versions and suggests alternatives from available artist names, kana readings, bilingual titles, album names and show credits. It leaves unknown kanji readings and translations alone.
-2. Search all requests metadata from [MusicBrainz](https://musicbrainz.org/doc/MusicBrainz_API/Search), [iTunes](https://performance-partners.apple.com/search-api) and [Nyaa](https://github.com/nyaadevs/nyaa/blob/master/nyaa/templates/rss.xml). Choose a single source to limit requests. The Japan or United States storefront applies to iTunes. The audio quality filter applies to Nyaa. Use the browser links for VGMdb, Bandcamp, Google or the three in-app sources. These links also work when an in-app request fails.
+2. Choose Free music only to check [Internet Archive](https://archive.org/) and [Openverse](https://openverse.org/) for audio labeled Creative Commons or public domain. Torrents only searches [Nyaa](https://github.com/nyaadevs/nyaa/blob/master/nyaa/templates/rss.xml) audio listings and Archive items marked with the [Archive BitTorrent format](https://archivesupport.zendesk.com/hc/en-us/articles/360004715251-Archive-BitTorrents). The quality filter applies to Nyaa. Search all checks all three services plus [MusicBrainz](https://musicbrainz.org/doc/MusicBrainz_API/Search) for song information and album tracklists. You can also choose one service.
 3. Broaden search tries the current terms and up to two distinct alternatives, including album names or alternate titles from matching catalog entries. Expand Searches to see which terms ran. Strong, possible and weak matches include reasons. Matching entries share a result when artist, title and album agree. Use Tracklist to inspect returned album tracks where available. A result never marks a local file as found. Needle never downloads media, magnets or torrent files.
 4. Remember on this PC saves a preferred search per track and up to eight aliases per artist. Saved aliases also help the next local scan. Forget search restores the default keywords for that track. To remove shared aliases, clear the field and save.
 5. Search missing tracks lets you select up to ten distinct missing tracks on the current page and run their displayed queries sequentially. Stop at any time. Open Find releases on each row to see results for this report session.
+
+Browser links offer more options, including [Free Music Archive](https://freemusicarchive.org/about), Jamendo, [SoundCloud](https://help.soundcloud.com/hc/en-us/articles/115003448787-Downloading-tracks), Wikimedia Commons, [Etree](https://www.etree.org/) and [Live Music Archive](https://archivesupport.zendesk.com/hc/en-us/articles/360016553532-Live-Music-Archive-etree-org). Search results can include recordings without a free download. Check availability and permission on the source page. If a site's search opens blank, paste the keywords into its search field.
+
+## Convert a local file to MP3 or FLAC
+
+1. On a missing track in your own scan, open Find releases → Convert local file. This section also expands after an empty search. You can use it offline without running a release search first.
+2. Choose MP3 for a smaller file or FLAC for a lossless copy of the decoded audio. FLAC cannot restore detail already lost to compression. Choose a local audio or video file you own or have permission to convert. For [your own YouTube uploads](https://support.google.com/youtube/answer/56100?hl=en), use YouTube Studio → Content → Menu → Download to save the video first. Needle does not import audio from a URL.
+3. Conversion uses [FFmpeg](https://ffmpeg.org/download.html). If prompted, select a trusted ffmpeg.exe. You can place it next to Needle.exe or set FFMPEG_PATH to the full executable path. A copy on the system PATH also works. The portable ZIP excludes FFmpeg. Scanning and searching work without it.
+4. Pick a new filename in your music folder. Needle extracts the first audio track and preserves the original. Existing files are never replaced. Run Scan library again to include the new copy.
 
 ## Privacy and storage
 
@@ -55,5 +64,5 @@ The UI binds to 127.0.0.1 on a random port. Launch the app again instead of book
 
 The database is stored at %LOCALAPPDATA%\Needle\library.sqlite. Google credentials are protected by Windows DPAPI for your Windows user. The scan reports, filenames, saved inputs, and decisions are local data in SQLite. The app keeps up to ten reports, pruning reports older than 28 days on use. Decisions are remembered for the same tracks and candidate files. Clear history to remove scans, saved inputs and decisions. Disconnect also removes the locally stored credentials. You can revoke account consent under [Google connections](https://myaccount.google.com/connections).
 
-Scans do not contact release sites. Only explicit searches send terms and relevant filters to the selected services. Broadening can also use artist aliases, alternate titles, channel or show names and album titles. Opening tracklists sends the album identifier and applicable storefront. No Google tokens, library paths or files are included in these requests. Catalog responses are cached in memory. Saved searches and aliases stay in the local database until you remove them, clear history or reconnect an account.
+Scans do not contact release sites. Only explicit searches send terms and relevant filters to the selected services. Broadening can also use artist aliases, alternate titles, channel or show names and album titles. Multi-source searches use Openverse for the first phrase only to conserve the anonymous search allowance. Opening a tracklist sends the album identifier to MusicBrainz. No Google tokens, library paths or files are included in these requests. Catalog responses are cached in memory. Saved searches and aliases stay in the local database until you remove them, clear history or reconnect an account. Conversion reads only the file you select and runs locally.
 

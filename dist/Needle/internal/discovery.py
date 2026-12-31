@@ -8,10 +8,15 @@ import time
 
 import catalogs
 import keywords
+import openverse
 import releases
 
-_SOURCES = {"musicbrainz": "MusicBrainz", "itunes": "iTunes", "nyaa": "Nyaa"}
+_SOURCES = {"archive": "Internet Archive", "archive_torrents": "Internet Archive",
+            "openverse": "Openverse", "musicbrainz": "MusicBrainz", "nyaa": "Nyaa"}
+_GROUPS = {"all": ("archive", "openverse", "musicbrainz", "nyaa"),
+           "free": ("archive", "openverse"), "torrents": ("archive_torrents", "nyaa")}
 _BUSY = {source: threading.Lock() for source in _SOURCES}
+_BUSY["archive_torrents"] = _BUSY["archive"]
 _TIMEOUT = 12
 
 
@@ -77,10 +82,9 @@ def _parallel(jobs):
 
 def tracklist(body):
     source = body.get("source")
-    if source not in ("itunes", "musicbrainz"):
-        raise ValueError("Choose an album from MusicBrainz or iTunes.")
-    data, errors = _parallel({source: lambda: catalogs.tracklist(
-        source, body.get("albumId"), body.get("country", "JP"))})
+    if source != "musicbrainz":
+        raise ValueError("Choose a MusicBrainz album.")
+    data, errors = _parallel({source: lambda: catalogs.tracklist(source, body.get("albumId"))})
     if errors:
         raise ValueError(errors[source])
     return data[source]
@@ -88,12 +92,15 @@ def tracklist(body):
 
 def clear_cache():
     catalogs.clear_cache()
+    openverse.clear_cache()
 
 
-def _fetch(source, query, quality, country):
+def _fetch(source, query, quality):
     if source == "nyaa":
         return releases.lookup(query, quality)
-    return catalogs.search(source, query, country)
+    if source == "openverse":
+        return openverse.search(query)
+    return catalogs.search(source, query)
 
 
 def _spellings(*names):
@@ -125,10 +132,11 @@ def _rank(item, source, meta, artists, titles, albums):
     original = keywords.normalize(meta["base"])
     alias = any(keywords.normalize(name) in titles for name in item.get("aliases", []))
 
-    if source == "nyaa":
+    if source == "nyaa" or (source.startswith("archive") and actual not in titles
+                            and (not credit or any(_contains(t, full) for t in titles))):
         # Listing titles are free text. A matching album name does not prove
         # that the listed edition contains this recording.
-        artist = any(_contains(a, full) for a in artists)
+        artist = credit in artists or any(_contains(a, full) for a in artists)
         song = any(_contains(t, full) for t in titles)
         if song and artist and version_ok:
             return 76, "Artist and song appear in the listing. Check the recording version."
@@ -166,7 +174,7 @@ def _analyze(rows, meta, aliases):
     # Only expand a search from catalog evidence for the intended recording.
     # Do not let the first unrelated match seed further queries.
     for source, item in rows:
-        if source == "nyaa":
+        if source != "musicbrainz":
             continue
         score, _ = _rank(item, source, meta, artists, titles, albums)
         if score >= 84:
@@ -187,7 +195,11 @@ def _analyze(rows, meta, aliases):
         key = tuple(keywords.normalize(item.get(k, "")) for k in ("artist", "title", "album"))
         if not key[0] or not key[1]:
             key = (item["url"], key[1])
-        link = dict(source=source, url=item["url"])
+        link = dict(source="archive" if source == "archive_torrents" else source, url=item["url"])
+        if source == "nyaa" or item.get("torrent"):
+            link["torrent"] = True
+        if item.get("license"):
+            link["license"] = item["license"]
         if item.get("albumId"):
             link["albumId"] = item["albumId"]
         if key not in groups:
@@ -210,21 +222,26 @@ def _analyze(rows, meta, aliases):
 def discover(body):
     query = terms(body.get("query"))
     source = body.get("source", "all")
-    quality, country = body.get("quality", "any"), body.get("country", "JP")
-    if source not in ("all", *_SOURCES) or country not in ("US", "JP"):
-        raise ValueError("Choose a supported source and storefront.")
+    quality = body.get("quality", "any")
+    if source not in (*_GROUPS, *_SOURCES):
+        raise ValueError("Choose a supported search source.")
     if quality not in ("any", "lossless", "lossy"):
         raise ValueError("Choose a supported audio quality.")
     track = track_info(body.get("track"))
     aliases = artist_aliases(body["track"].get("aliases", []))
     meta = keywords.describe(track, aliases)
-    selected = list(_SOURCES) if source == "all" else [source]
+    selected = _GROUPS.get(source, (source,))
     searched, rows, errors = [], [], {}
     variants = list(meta["variants"])
 
     def fetch(phrase):
+        # Preserve the Openverse anonymous quota for new searches when
+        # other providers can handle the additional searches.
+        jobs = {s: lambda s=s: _fetch(s, phrase, quality) for s in selected if s not in errors
+                and not (s == "openverse" and searched and len(selected) > 1)}
+        if not jobs:
+            return
         searched.append(phrase)
-        jobs = {s: lambda s=s: _fetch(s, phrase, quality, country) for s in selected if s not in errors}
         data, failed = _parallel(jobs)
         errors.update(failed)
         for name in selected:

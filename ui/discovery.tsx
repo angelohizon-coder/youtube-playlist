@@ -1,26 +1,27 @@
 import {useEffect,useRef,useState} from 'react'
-import {ArrowUpRight,ChevronDown,ChevronUp,ListMusic,LoaderCircle,Search,X} from 'lucide-react'
+import {ArrowUpRight,ChevronDown,ChevronUp,FileAudio,ListMusic,LoaderCircle,Search,X} from 'lucide-react'
 import {
- discover,external,initialOptions,providers,request,searchLinks,trackInfo,
+ discover,external,initialOptions,providers,request,searchGroups,searchLinks,trackInfo,
  type Discovery,type Keywords,type ReleaseLink,type SearchOptions,type SearchSnapshot,type Song
 } from './api'
 import './discovery.css'
 
+const sourceNames={...providers,...searchGroups}
+
 function Sources({options,change,disabled}:{options:SearchOptions;change:(o:SearchOptions)=>void;disabled:boolean}){
- const {source,quality,country}=options
+ const {source,quality}=options
  return <div className="releaseOptions">
   <label>Search source
    <select value={source} disabled={disabled} onChange={e=>change({...options,source:e.target.value as SearchOptions['source']})}>
     <option value="all">All sources</option>
-    {Object.entries(providers).map(([key,name])=><option key={key} value={key}>{name}</option>)}
+    <option value="free">Free music only</option>
+    <option value="torrents">Torrents only</option>
+    <optgroup label="Single source">
+     {Object.entries(providers).map(([key,name])=><option key={key} value={key}>{name}{key==='musicbrainz'?' (song information)':''}</option>)}
+    </optgroup>
    </select>
   </label>
-  {(source==='all'||source==='itunes')&&<label>iTunes storefront
-   <select value={country} disabled={disabled} onChange={e=>change({...options,country:e.target.value as SearchOptions['country']})}>
-    <option value="JP">Japan</option><option value="US">United States</option>
-   </select>
-  </label>}
-  {(source==='all'||source==='nyaa')&&<label>Nyaa audio quality
+  {(source==='all'||source==='torrents'||source==='nyaa')&&<label>Nyaa audio quality
    <select aria-label="Audio quality" value={quality} disabled={disabled} onChange={e=>change({...options,quality:e.target.value as SearchOptions['quality']})}>
     <option value="any">All audio</option><option value="lossless">Lossless</option><option value="lossy">Lossy</option>
    </select>
@@ -29,10 +30,27 @@ function Sources({options,change,disabled}:{options:SearchOptions;change:(o:Sear
 }
 
 function destinations({source}:SearchOptions){
- return source==='all'?'MusicBrainz, iTunes and Nyaa':providers[source]
+ return {...providers,all:'Internet Archive, Openverse, Nyaa and MusicBrainz',
+   free:'Internet Archive and Openverse',torrents:'Internet Archive and Nyaa'}[source]
 }
 
-function Tracklist({links,country}:{links:ReleaseLink[];country:string}){
+const linkGroups = [
+  ['Free music',['Internet Archive','Openverse','Free Music Archive','Jamendo','SoundCloud','Wikimedia Commons']],
+  ['Torrents',['Nyaa','Archive torrents','Live Music Archive','Etree']],
+  ['More searches',['VGMdb','MusicBrainz','Google']]
+] as const
+
+function BrowserLinks({links}:{links:ReturnType<typeof searchLinks>}){
+ return <div className="manualLinks" aria-label="Browser searches">
+  {linkGroups.map(([group,names])=><div className="linkGroup" key={group}>
+    <b>{group}</b>
+    <div className="releaseLinks">{names.map(name=><a key={name} {...external} href={links[name]}>{name}<ArrowUpRight/></a>)}</div>
+  </div>)}
+  <p className="hint">These links open in your browser. Check each listing for download permission and availability.</p>
+ </div>
+}
+
+function Tracklist({links}:{links:ReleaseLink[]}){
  const [album,setAlbum]=useState<{tracks:string[],source:ReleaseLink['source']}>()
  const [expanded,setExpanded]=useState(false)
  const [busy,setBusy]=useState(false)
@@ -46,7 +64,7 @@ function Tracklist({links,country}:{links:ReleaseLink[];country:string}){
    const errors:string[]=[]
    for(const {source,albumId} of choices){
      try{
-       const tracks=await request<string[]>('tracklist',{source,albumId,country})
+       const tracks=await request<string[]>('tracklist',{source,albumId})
        if(tracks.length){setAlbum({source,tracks});setBusy(false);return}
      }catch(e){errors.push((e as Error).message)}
    }
@@ -66,7 +84,7 @@ function Tracklist({links,country}:{links:ReleaseLink[];country:string}){
 }
 
 const levels={strong:'Strong match',possible:'Possible match',weak:'Weak match'}
-function ReleaseResults({data,country}:{data:Discovery;country:string}){
+function ReleaseResults({data}:{data:Discovery}){
  const {results,errors,searched}=data
  const section=useRef<HTMLElement>(null)
  useEffect(()=>{
@@ -92,13 +110,50 @@ function ReleaseResults({data,country}:{data:Discovery;country:string}){
     <span className={'confidence '+r.level}>{levels[r.level]}</span>
    </div>
    <p className="hint">{r.reason}</p>
-   <div className="releaseLinks">{r.links.map(link=><a key={link.url} href={link.url} {...external}>{providers[link.source]}<ArrowUpRight/></a>)}</div>
-   <Tracklist links={r.links} country={country}/>
+   <div className="releaseLinks">{r.links.map(link=><a key={link.url} href={link.url} {...external}>
+     {[providers[link.source],link.source==='musicbrainz'&&'Song info',link.license,link.torrent&&'Torrent listing'].filter(Boolean).join(' · ')}<ArrowUpRight/>
+   </a>)}</div>
+   <Tracklist links={r.links}/>
   </article>)}
  </section>
 }
 
-export function ReleaseSearch({song,demo,onSaved}:{song:Song;demo:boolean;onSaved:()=>Promise<void>}){
+function LocalConverter({busy,change,expand}:{busy:string;change:(active:boolean)=>void;expand:boolean}){
+ const [format,setFormat]=useState('mp3')
+ const [status,setStatus]=useState('')
+ const [error,setError]=useState('')
+ const panel=useRef<HTMLDetailsElement>(null)
+ useEffect(()=>{if(expand&&panel.current)panel.current.open=true},[expand])
+ useEffect(()=>{
+   if(status||error)panel.current?.querySelector('[role="status"],[role="alert"]')?.scrollIntoView({block:'nearest'})
+ },[status,error])
+ async function convert(){
+   setError('');setStatus('');change(true)
+   try{
+     const {path}=await request<{path?:string}>('convert',{format})
+     setStatus(path?'Saved '+path+'. Scan your library again to include the new file.':'Canceled. No file was saved.')
+   }catch(e){setError((e as Error).message)}
+   finally{change(false)}
+ }
+ return <details ref={panel} className="localConverter">
+  <summary>Convert local file</summary>
+  <p className="hint">Choose an audio or video file you have permission to use. Needle saves a new copy on this PC. For your own uploads, download the video from <a {...external} href="https://studio.youtube.com/">YouTube Studio<ArrowUpRight/></a> first.</p>
+  <div className="controls">
+   <select aria-label="Output format" value={format} disabled={!!busy} onChange={e=>{setFormat(e.target.value);setStatus('');setError('')}}>
+    <option value="mp3">MP3</option><option value="flac">FLAC</option>
+   </select>
+   <button className="outline" disabled={!!busy} onClick={convert}>
+    {busy==='convert'?<LoaderCircle className="spin"/>:<FileAudio/>}Choose file and save as {format.toUpperCase()}
+   </button>
+  </div>
+  <p className="hint">{format==='flac'?'FLAC keeps the decoded audio quality. It cannot restore lost detail.':'MP3 makes a smaller, lossy copy.'} If prompted, select a trusted ffmpeg.exe.</p>
+  {busy==='convert'&&<p role="status">Choose your file and a new filename in Windows, then wait for conversion.</p>}
+  {status&&<p role="status">{status}</p>}
+  {error&&<p className="notice warn" role="alert">{error}</p>}
+ </details>
+}
+
+export function ReleaseSearch({song,demo,onSaved,onConverting}:{song:Song;demo:boolean;onSaved:()=>Promise<void>;onConverting:(active:boolean)=>void}){
  const [keywords,setKeywords]=useState<Keywords>(song)
  const [query,setQuery]=useState(song.query)
  const [aliasText,setAliasText]=useState((song.aliases||[]).join(', '))
@@ -117,6 +172,10 @@ export function ReleaseSearch({song,demo,onSaved}:{song:Song;demo:boolean;onSave
  const artist=keywords.searchArtist||song.artist
  const aliasError=aliases.length>8||aliases.some(a=>a.length>128)
  const disabled=!!busy||!terms||aliasError
+ const noResults=response?.results.length===0
+ const converter=!demo&&<LocalConverter busy={busy} expand={noResults} change={active=>{
+   setBusy(active?'convert':'');onConverting(active)
+ }}/>
  function clear(){setError('');setResponse(undefined);setNotice('')}
  function edit(value:string){setQuery(value);clear()}
  async function lookup(broaden:boolean){
@@ -169,16 +228,16 @@ export function ReleaseSearch({song,demo,onSaved}:{song:Song;demo:boolean;onSave
   <p className="hint">Search sends your terms to {destinations(options)}. Broaden search can also use alternate titles, artist aliases, albums, channel names and show titles.</p>
   <div className="controls">
    <button className="primary" disabled={disabled} onClick={()=>lookup(false)}>
-    {busy==='search'?<LoaderCircle className="spin"/>:<Search/>}Search {options.source==='all'?'all':providers[options.source]}
+    {busy==='search'?<LoaderCircle className="spin"/>:<Search/>}Search {sourceNames[options.source]}
    </button>
    <button className="outline" disabled={disabled} onClick={()=>lookup(true)}>{busy==='broaden'&&<LoaderCircle className="spin"/>}Broaden search</button>
   </div>
-  {terms&&<div className="releaseLinks manualLinks"><span className="hint">Open search</span>
-   {Object.entries(links).map(([name,url])=><a key={name} {...external} href={url}>{name}<ArrowUpRight/></a>)}
-  </div>}
+  {!noResults&&converter}
+  {terms&&<BrowserLinks links={links}/>}
   {error&&<p role="alert" className="notice warn">{error}</p>}
   {(busy==='search'||busy==='broaden')&&<p role="status" className="hint">Searching {destinations(options)}…</p>}
-  {response&&<ReleaseResults data={response} country={options.country}/>}
+  {response&&<ReleaseResults data={response}/>}
+  {noResults&&converter}
  </div>
 }
 

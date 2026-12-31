@@ -1,10 +1,11 @@
 export type Status = 'found'|'missing'|'review'|'duplicate'|'unavailable'
-export const providers={musicbrainz:'MusicBrainz',itunes:'iTunes',nyaa:'Nyaa'}
+export const providers={archive:'Internet Archive',openverse:'Openverse',nyaa:'Nyaa',musicbrainz:'MusicBrainz'}
+export const searchGroups={all:'all',free:'free music',torrents:'torrents'}
 export type Provider = keyof typeof providers
 export type SearchOptions = {
-  source:'all'|Provider; quality:'any'|'lossless'|'lossy'; country:'JP'|'US'
+  source:keyof typeof searchGroups|Provider; quality:'any'|'lossless'|'lossy'
 }
-export type ReleaseLink = {source:Provider; url:string; albumId?:string}
+export type ReleaseLink = {source:Provider; url:string; albumId?:string; torrent?:boolean; license?:string}
 export type Release = {
   title:string; artist:string; album:string; date:string; level:'strong'|'possible'|'weak'; reason:string
   links:ReleaseLink[]; size?:string; seeders?:string
@@ -36,7 +37,7 @@ export async function request<T>(action:string,body:object={},signal?:AbortSigna
   if(!response.ok)throw new Error(data.error||'Could not complete that request.')
   return data
 }
-export const initialOptions:SearchOptions={source:'all',country:'JP',quality:'any'}
+export const initialOptions:SearchOptions={source:'all',quality:'any'}
 export function trackInfo(s:Song){
   return {title:s.title,artist:s.artist,album:s.album||'',channel:s.channel}
 }
@@ -46,13 +47,27 @@ export function discover(s:Song,query:string,options:SearchOptions,broaden:boole
 export function searchLinks(query:string,options=initialOptions){
   const q=query.trim()
   const category={lossless:'2_1',lossy:'2_2',any:'2_0'}[options.quality]
+  const words=[...new Set(q.normalize('NFKC').match(/[\p{L}\p{M}\p{N}]+/gu)||[])].slice(0,12).map(w=>'"'+w+'"')
+  const archive=(filter:string,torrent:boolean)=>{
+    const fields=['mediatype:audio',filter,'-access-restricted-item:true']
+    if(torrent)fields.push('format:"Archive BitTorrent"')
+    return 'https://archive.org/search?'+new URLSearchParams({query:[...fields,...words].join(' AND ')})
+  }
+  const cc='licenseurl:http*creativecommons.org*'
   return {
+    'Internet Archive':archive(cc,false),
+    Openverse:'https://openverse.org/search/audio?'+new URLSearchParams({q,category:'music'}),
+    'Free Music Archive':'https://freemusicarchive.org/search?'+new URLSearchParams({quicksearch:q}),
+    Jamendo:'https://www.jamendo.com/search?'+new URLSearchParams({q}),
+    SoundCloud:'https://soundcloud.com/search/sounds?'+new URLSearchParams({q:q+' free download'}),
+    'Wikimedia Commons':'https://commons.wikimedia.org/w/index.php?'+new URLSearchParams({title:'Special:MediaSearch',type:'audio',search:q}),
     Nyaa:'https://nyaa.si/?'+new URLSearchParams({f:'0',c:category,q}),
+    'Archive torrents':archive(cc,true),
+    'Live Music Archive':archive('collection:etree',true),
+    Etree:'https://www.etree.org/?'+new URLSearchParams({searchzz:q}),
     VGMdb:'https://vgmdb.net/search?'+new URLSearchParams({q}),
-    Bandcamp:'https://bandcamp.com/search?'+new URLSearchParams({q}),
-    Google:'https://www.google.com/search?'+new URLSearchParams({q}),
     MusicBrainz:'https://musicbrainz.org/search?'+new URLSearchParams({query:q,type:'recording'}),
-    iTunes:'https://music.apple.com/'+options.country.toLowerCase()+'/search?'+new URLSearchParams({term:q})
+    Google:'https://www.google.com/search?'+new URLSearchParams({q:q+' official free download'})
   }
 }
 export function exportCSV(report:Report, rows:Song[]){

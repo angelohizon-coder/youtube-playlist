@@ -12,15 +12,25 @@ from urllib.parse import urlencode
 import keywords
 
 
-_HOSTS = {"musicbrainz": "musicbrainz.org", "itunes": "itunes.apple.com"}
-_LABELS = {"musicbrainz": "MusicBrainz", "itunes": "iTunes"}
-_INTERVAL = {"musicbrainz": 1.05, "itunes": 3.05}
+_HOSTS = {"musicbrainz": "musicbrainz.org", "archive": "archive.org"}
+_LABELS = {"musicbrainz": "MusicBrainz", "archive": "Internet Archive"}
+_INTERVAL = {"musicbrainz": 1.05, "archive": 3.05}
 _LOCKS = {source: threading.Lock() for source in _HOSTS}
 _NEXT = dict.fromkeys(_HOSTS, 0.0)
 _MAX_BYTES = 2 * 1024 * 1024
 _MBID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
-_APPLE_ID = re.compile(r"[1-9][0-9]{0,18}")
-_AGENT = "NeedleMusicChecker/1.2 ( https://github.com/angelohizon-coder/youtube-playlist )"
+_ARCHIVE_ID = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9._-]{4,99}")
+_CC_URL = re.compile(
+    r"https?://(?:www\.)?creativecommons\.org/(?:publicdomain/(mark|zero)/1\.0"
+    r"|licenses/(?:publicdomain|(by(?:-nc)?(?:-sa|-nd)?)/(1\.0|2\.0|2\.5|3\.0|4\.0)"
+    r"(?:/([a-z]{2,3}(?:-[a-z]{2})?))?))(?:/deed(?:\.[a-z_-]+)?)?/?", re.ASCII)
+# Whole labels distinguish full audio from MP3 Sample, Flac FingerPrint,
+# Ogg Video, playlists and other non-recording derivatives.
+_AUDIO_FORMAT = re.compile(
+    r"(?:(?:(?:vbr|cbr|[0-9]{2,4}\s*kbps) )?mp3|mp2|(?:24bit )?flac|aac|ogg(?: vorbis| opus)?|"
+    r"vorbis|opus|wav|wave|aiff|alac|m4a|wma|shn|shorten|apple lossless|advanced audio coding|"
+    r"windows media audio|mpeg-4 audio)", re.I)
+_AGENT = "NeedleMusicChecker/1.3 ( https://github.com/angelohizon-coder/youtube-playlist )"
 
 
 def _fetch(source, path):
@@ -36,10 +46,7 @@ def _fetch(source, path):
         response = connection.getresponse()
         if response.status != 200:
             raise ValueError(f"{name} returned HTTP {response.status}. Try again later.")
-        # Apple also serves JSON as text/javascript. Never evaluate the response.
-        if response.headers.get_content_type() not in {
-            "application/json", "text/javascript", "application/javascript"
-        }:
+        if response.headers.get_content_type() != "application/json":
             raise ValueError(f"{name} did not return catalog data.")
         raw = response.read(_MAX_BYTES + 1)
         if len(raw) > _MAX_BYTES:
@@ -75,15 +82,20 @@ def _credit(item):
     return _text("".join(parts))
 
 
-def _mb_query(query):
-    # The default MusicBrainz field only searches titles. Let keywords in any
-    # order match the artist, the recording, alternate names or its releases.
+def _terms(query):
+    # Quote only actual words so punctuation cannot introduce search operators.
     terms = list(dict.fromkeys(re.findall(r"[^\W_]+", query)))[:12]
     if not terms:
         raise ValueError("Include at least one letter or number in your search.")
+    return terms
+
+
+def _mb_query(query):
+    # The default MusicBrainz field only searches titles. Let keywords in any
+    # order match the artist, the recording, alternate names or its releases.
     fields = ("artist", "recording", "alias", "release")
     return " AND ".join("(" + " OR ".join(f'{key}:"{term}"' for key in fields) + ")"
-                        for term in terms)
+                        for term in _terms(query))
 
 
 def _mb_results(data):
@@ -134,32 +146,65 @@ def _mb_tracks(data, album_id):
     return result
 
 
-def _itunes(data, country, album_id):
+def _archive_path(query, torrents):
+    filters = ["mediatype:audio", "licenseurl:http*creativecommons.org*", "-access-restricted-item:true"]
+    if torrents:
+        filters.append('format:"Archive BitTorrent"')
+    filters.extend(f'"{term}"' for term in _terms(query))
+    fields = ["identifier", "title", "creator", "date", "mediatype", "licenseurl",
+              "format", "access-restricted-item"]
+    return "/advancedsearch.php?" + urlencode({
+        "q": " AND ".join(filters), "fl[]": fields, "rows": 25, "output": "json"
+    }, doseq=True)
+
+
+def _values(value):
+    return [_text(item) for item in value] if isinstance(value, list) else [_text(value)]
+
+
+def _license_label(value):
+    urls = _values(value)
+    if len(urls) != 1 or not (match := _CC_URL.fullmatch(urls[0].lower())):
+        return ""
+    public, code, version, jurisdiction = match.groups()
+    if code:
+        return f"CC {code.upper()} {version}" + (f" {jurisdiction.upper()}" if jurisdiction else "")
+    if public == "zero":
+        return "CC0 1.0"
+    return "Public Domain Mark 1.0" if public == "mark" else "Public domain"
+
+
+def _archive_results(data, torrents):
+    # Uploader metadata is evidence, not a guarantee of availability. Recheck
+    # the search filters and only expose an item page, never any file URLs.
     results = []
-    for item in _rows(data, "results"):
-        # Lookup also returns a collection entry and may include music videos.
-        if item.get("kind") != "song":
+    seen = set()
+    for item in _rows(data["response"], "docs")[:25]:
+        identifier, title = _text(item.get("identifier")), _text(item.get("title"))
+        if not _ARCHIVE_ID.fullmatch(identifier) or identifier in seen or not title:
             continue
-        artist, title = _text(item.get("artistName")), _text(item.get("trackName"))
-        collection, track = str(item.get("collectionId")), str(item.get("trackId"))
-        if not title or not _APPLE_ID.fullmatch(collection) or not _APPLE_ID.fullmatch(track):
+        if item.get("mediatype") != "audio" or item.get("access-restricted-item") not in (
+                None, False, "false", "0"):
             continue
-        if album_id:
-            if collection == album_id:
-                results.append((item.get("discNumber", 1), item.get("trackNumber", 0),
-                                _track(artist, title)))
+        license_label = _license_label(item.get("licenseurl"))
+        if not license_label:
             continue
-        # Build a web page URL from the numeric IDs, ignoring any returned URLs.
-        url = f"https://music.apple.com/{country.lower()}/album/{collection}?i={track}"
-        results.append(dict(title=title, artist=artist, album=_text(item.get("collectionName")),
-                            albumId=collection, date=_date(item.get("releaseDate")), url=url, aliases=[]))
-    if album_id:
-        return [r[2] for r in sorted(results, key=lambda r: r[:2])]
+        formats = _values(item.get("format"))
+        torrent = "Archive BitTorrent" in formats
+        if torrents and not torrent:
+            continue
+        if not any(_AUDIO_FORMAT.fullmatch(fmt) for fmt in formats):
+            continue
+        artist = ", ".join(filter(None, _values(item.get("creator"))))[:512]
+        results.append(dict(title=title, artist=artist, album="", albumId="", aliases=[],
+                            date=_date(item.get("date")), torrent=torrent, license=license_label,
+                            url="https://archive.org/details/" + identifier))
+        seen.add(identifier)
     return results
 
 
 @lru_cache(maxsize=64)
-def _lookup(source, query, country, album_id):
+def _lookup(source, query, album_id="", torrents=False):
     try:
         if source == "musicbrainz":
             if album_id:
@@ -167,40 +212,29 @@ def _lookup(source, query, country, album_id):
                 return _mb_tracks(_fetch(source, path), album_id)
             params = {"query": _mb_query(query), "fmt": "json", "limit": 12}
             return _mb_results(_fetch(source, "/ws/2/recording?" + urlencode(params)))
-        params = {"country": country, "entity": "song", "lang": "ja_jp" if country == "JP" else "en_us"}
-        if album_id:
-            path = "/lookup?" + urlencode(dict(params, id=album_id, limit=200))
-        else:
-            path = "/search?" + urlencode(dict(params, term=query, media="music", limit=25))
-        return _itunes(_fetch(source, path), country, album_id)
+        return _archive_results(_fetch(source, _archive_path(query, torrents)), torrents)
     except (AttributeError, KeyError, TypeError, RecursionError, UnicodeError, json.JSONDecodeError) as exc:
         raise ValueError(f"{_LABELS[source]} returned unreadable catalog data.") from exc
 
 
-def _country(source, country):
+def search(source: str, query: str) -> list[dict]:
+    torrents = source == "archive_torrents"
+    if torrents:
+        source = "archive"
     if not isinstance(source, str) or source not in _HOSTS:
-        raise ValueError("Choose MusicBrainz or iTunes.")
-    if not isinstance(country, str) or not re.fullmatch(r"[a-zA-Z]{2}", country):
-        raise ValueError("Use a two-letter country code.")
-    return country.upper() if source == "itunes" else ""
-
-
-def search(source: str, query: str, country: str = "JP") -> list[dict]:
-    region = _country(source, country)
+        raise ValueError("Choose MusicBrainz or Internet Archive.")
     if not isinstance(query, str) or not query.strip() or len(query) > 512:
         raise ValueError("Enter 1–512 characters to search for.")
-    # Serialize per provider, including cache misses. Other providers can run concurrently.
+    # The two Archive modes share one rate limit but cache separately.
     with _LOCKS[source]:
-        return deepcopy(_lookup(source, _text(query), region, ""))
+        return deepcopy(_lookup(source, _text(query), torrents=torrents))
 
 
-def tracklist(source: str, album_id: str, country: str = "JP") -> list[str]:
-    region = _country(source, country)
-    valid = _MBID if source == "musicbrainz" else _APPLE_ID
-    if not isinstance(album_id, str) or not valid.fullmatch(album_id):
-        raise ValueError("Choose a valid catalog album.")
+def tracklist(source: str, album_id: str) -> list[str]:
+    if source != "musicbrainz" or not isinstance(album_id, str) or not _MBID.fullmatch(album_id):
+        raise ValueError("Choose a valid MusicBrainz album.")
     with _LOCKS[source]:
-        return list(_lookup(source, "", region, album_id))
+        return list(_lookup(source, "", album_id))
 
 
 def clear_cache():

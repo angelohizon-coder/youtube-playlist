@@ -48,7 +48,7 @@ export function Results({report,back,select}:{report:Report;back:()=>void;select
     <div className="field"><Search/><input type="search" aria-label="Filter tracks" placeholder="Search tracks or artists" value={search} onChange={e=>{setPage(0);setSearch(e.target.value)}}/></div>
    </div>
    {filter==='missing'&&!!missing.length&&<div className="row between note batchNote">
-    <p className="hint">Find releases on MusicBrainz, iTunes and Nyaa. Choose one track or search several together.</p>
+    <p className="hint">Search for free music, torrent listings or album information. Choose one track or several together.</p>
     <button className="outline" onClick={()=>setBatch(true)}><Search/>Search missing tracks</button>
    </div>}
    {!rows.length&&<div className="empty"><Search/>{needle?'No tracks match this search.':'No tracks in this category.'}<button className="text" onClick={()=>{setSearch('');change('all')}}>Show all</button></div>}
@@ -77,13 +77,13 @@ export function Results({report,back,select}:{report:Report;back:()=>void;select
  </section>
 }
 
-export function TrackDetails({song:s,demo,disabled,decide,onSaved}:{song:Song;demo:boolean;disabled:boolean;decide:(pick:string)=>void;onSaved:()=>Promise<void>}){
+export function TrackDetails({song:s,demo,disabled,decide,onSaved,onConverting}:{song:Song;demo:boolean;disabled:boolean;decide:(pick:string)=>void;onSaved:()=>Promise<void>;onConverting:(active:boolean)=>void}){
  return <>
   <div className="trackTitle"><b>{s.title}</b><small>{[s.artist||s.channel,s.album].filter(Boolean).join(' · ')}</small>
    <p>{s.reason}</p>
    {s.videoId&&<a {...external} href={'https://www.youtube.com/watch?v='+encodeURIComponent(s.videoId)}>View on YouTube <ArrowUpRight/></a>}
   </div>
-  {s.status==='missing'?<ReleaseSearch song={s} demo={demo} onSaved={onSaved}/>:s.candidates.map(c=><div key={c.id} className="match">
+  {s.status==='missing'?<ReleaseSearch song={s} demo={demo} onSaved={onSaved} onConverting={onConverting}/>:s.candidates.map(c=><div key={c.id} className="match">
      <b>{c.name}</b><small>{c.path}</small>
      <div className="row between">
       {c.url&&<a href={c.url} {...external}>Open in Drive <ArrowUpRight/></a>}
