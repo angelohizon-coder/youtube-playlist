@@ -82,6 +82,64 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual(path, "/ws/2/release/" + RELEASE)
         self.assertEqual(params["inc"], ["recordings artist-credits"])
 
+    def test_album_tags_use_cached_recording_search_and_preserve_public_results(self):
+        release = {"id": RELEASE, "title": "First", "date": "2018-01", "artist-credit": [{"name": "Various Artists"}],
+                   "media": [{"position": 2, "track": [{"title": "Winter", "number": "7"}]}]}
+        self.reply({"recordings": [{"id": RECORDING, "title": "Winter", "artist-credit": [{"name": "North"}],
+                                    "releases": [release]}]})
+        original = catalogs.search("musicbrainz", "North Winter")
+        tags = catalogs.album_tags({"title": "North - Winter [Official MV]"})
+        self.assertEqual(tags, {"album": "First", "date": "2018-01", "album_artist": "Various Artists",
+                                "track": "7", "disc": "2"})
+        self.assertEqual(original, catalogs.search("musicbrainz", "North Winter"))
+        self.assertNotIn("track", original[0])
+        self.conn.request.assert_called_once()
+
+    def test_album_tags_require_artist_title_and_exact_recording_edition(self):
+        for track in ({"title": "Winter", "channel": "Music Uploads"}, {"artist": "North"},
+                      {"title": "Winter", "channel": "Soundtracks Official Channel"},
+                      {"title": "Unknown Artist - Winter"},
+                      {"artist": "Unknown Artist", "title": "Winter"}):
+            self.assertEqual(catalogs.album_tags(track), {})
+        self.connect.assert_not_called()
+        self.reply({"recordings": [{"id": RECORDING, "title": "Winter", "artist-credit": [{"name": "North"}],
+                                    "disambiguation": "Live at Dawn",
+                                    "releases": [{"id": RELEASE, "title": "Tour"}]}]})
+        for word in ("North - Winter", "West - Winter (Live at Dawn)", "North - Winters (Live at Dawn)",
+                     "North - Winter (Live)", "North - Winter (Remix)"):
+            self.assertEqual(catalogs.album_tags({"title": word}), {})
+        self.assertEqual(catalogs.album_tags({"title": "Winter (Live at Dawn)", "channel": "North - Topic"}),
+                         {"album": "Tour"})
+
+    def test_album_tags_consider_all_releases_without_inventing_missing_numbers(self):
+        releases = [{"id": RELEASE[:-1] + str(i), "title": album, "date": "2022"}
+                    for i, album in enumerate(["One", "Two", "Three", "Four"])]
+        self.reply({"recordings": [{"id": RECORDING, "title": "Winter", "artist-credit": [{"name": "North"}],
+                                    "releases": releases}]})
+        self.assertEqual(catalogs.album_tags({"title": "North - Winter"}), {})
+        self.assertEqual(catalogs.album_tags({"title": "North - Winter", "album": "Unknown Edition"}), {})
+        self.assertEqual(catalogs.album_tags({"title": "North - Winter", "album": "FOUR"}),
+                         {"album": "Four", "date": "2022"})
+        self.conn.request.assert_called_once()
+
+    def test_album_tags_same_title_reissues_disagree_on_date_and_position(self):
+        first = {"id": RELEASE, "title": "First", "date": "2021", "artist-credit": [{"name": "North"}],
+                 "media": [{"position": 1, "track": [{"number": "1"}]}]}
+        second = dict(first, id=RECORDING, date="2022", media=[{"position": 2, "track": [{"number": "7"}]}])
+        self.reply({"recordings": [{"id": RECORDING, "title": "Winter", "artist-credit": [{"name": "North"}],
+                                    "releases": [first, second]}]})
+        self.assertEqual(catalogs.album_tags({"title": "North - Winter"}),
+                         {"album": "First", "album_artist": "North"})
+
+    def test_album_tags_no_release_and_network_failure(self):
+        self.response.status = 503
+        with self.assertRaisesRegex(ValueError, "MusicBrainz returned HTTP 503"):
+            catalogs.album_tags({"title": "North - Winter"})
+        self.response.status = 200
+        self.reply({"recordings": [{"id": RECORDING, "title": "Winter", "artist-credit": [{"name": "North"}],
+                                    "first-release-date": "2023"}]})
+        self.assertEqual(catalogs.album_tags({"title": "North - Winter"}), {})
+
     def test_archive_returns_only_validated_item_pages_and_quotes_all_keywords(self):
         self.reply({"response": {"docs": [dict(SONG, url="https://example.com/file.torrent"), SONG]}})
         row, = catalogs.search("archive", 'North & Harbor") OR mediatype:movies')

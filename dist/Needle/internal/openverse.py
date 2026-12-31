@@ -11,7 +11,7 @@ import time
 from urllib.parse import urlencode
 
 
-_AGENT = "NeedleMusicChecker/1.3 ( https://github.com/angelohizon-coder/youtube-playlist )"
+_AGENT = "NeedleMusicChecker/1.4 ( https://github.com/angelohizon-coder/youtube-playlist )"
 _MAX_BYTES = 2 * 1024 * 1024
 _PAGE_SIZE = 10
 _UUID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.ASCII | re.I)

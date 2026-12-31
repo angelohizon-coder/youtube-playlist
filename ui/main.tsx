@@ -197,7 +197,7 @@ function App(){
        setReport(await request('report',{id:h.id}));setReportPage(p=>p+1);window.scrollTo(0,0)
      })}><ListMusic/><b>{h.name}</b><span>{h.total} tracks · {h.missing} missing</span><time>{fmt(h.created)}</time><ChevronRight/></button>)}
    </section>}
-   <footer className="row between"><span>Needle 1.3.0 · Stored on this PC</span><button className="text" disabled={!!busy} onClick={()=>show('quit')}><Power/>Quit Needle</button></footer>
+   <footer className="row between"><span>Needle 1.4.0 · Stored on this PC</span><button className="text" disabled={!!busy} onClick={()=>show('quit')}><Power/>Quit Needle</button></footer>
   </main>
   {dialog&&<Modal title={{connect:'Connect Google',settings:'Settings',list:'Your playlists',song:song?.status==='missing'?'Find releases':'Track details',quit:'Quit Needle?'}[dialog]} locked={!!busy||converting} close={close}>
     {dialog==='connect'&&<>
@@ -226,7 +226,7 @@ function App(){
         const links=[...new Set([...form.link.split(/\s+/).filter(Boolean),url])]
         update({link:links.join(' '),name:links.length===1?o.title:''});close()
       }}><ListMusic/>{o.title}<ChevronRight/></button>)}</>}
-    {dialog==='song'&&song&&report&&<TrackDetails song={song} demo={report.demo} disabled={!!busy}
+    {dialog==='song'&&song&&report&&<TrackDetails song={song} demo={report.demo} disabled={!!busy||converting}
      onConverting={setConverting}
      onSaved={async()=>{setReport(await request<Report>('report',{id:report.id}))}}
      decide={pick=>run('Saving decision…',async()=>{
@@ -239,9 +239,9 @@ function App(){
      <h3>Saved on this PC</h3>
      <p>Needle keeps your 10 latest scans for up to 28 days. Confirmed choices carry over when the same files match. Clearing history also removes saved inputs, choices, searches and artist aliases.</p>
      <button className="outline" onClick={()=>clear(false)}>Clear history</button>
-     <h3>Search privacy</h3><p>Scans never contact release sites. Search sends keywords to your selected sources, including audio filters where applicable. Broaden search tries additional keywords. Tracklists send album IDs to MusicBrainz. Search links open in your browser.</p>
+     <h3>Search privacy</h3><p>Scans never contact release sites. Search sends keywords and relevant filters to the selected sources. Broaden search tries more terms. Tracklists send album IDs to MusicBrainz. YouTube searches use the public page unless you choose your connected account. Optional album lookups send the artist and title to MusicBrainz. Audio stays on this PC.</p>
      <details className="optional"><summary>Optional Google API access{info.connected?' · Connected':''}</summary>
-      <p>{!info.connected?'Only for direct access to private playlists or Drive through a Google Cloud project.':info.drive?'YouTube and Drive metadata connected.':'YouTube connected.'}</p>
+      <p>{!info.connected?'Use a Google Cloud project for private playlists, Drive or optional YouTube searches.':info.drive?'YouTube and Drive metadata connected.':'YouTube connected.'}</p>
       <div className="row controls"><button className="outline" onClick={()=>show('connect')}>{info.connected?'Reconnect':'Connect Google'}</button>
       {info.connected&&<button className="plain" onClick={()=>clear(true)}>Disconnect</button>}</div>
      </details>

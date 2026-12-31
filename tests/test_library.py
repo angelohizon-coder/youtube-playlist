@@ -312,6 +312,23 @@ class LocalAPITests(Workspace):
             self.assertEqual(self.request("/api/ping"), (200, {}))
         self.assertEqual(self.request("/api/state")[0], 200)
 
+    def test_youtube_search_only_uses_account_on_explicit_text_search(self):
+        body = {"track": {"artist": "North", "title": "Harbor", "videoId": "123456789ab"}}
+        with (patch.object(self.server.lib, "token", return_value="test-token") as token,
+              patch("youtube_search._results", return_value=[]) as public,
+              patch.object(app.google_api, "search_videos", return_value=[]) as connected):
+            code, rows = self.request("/api/youtubeSearch", body | {"account": True})
+            self.assertEqual((code, rows[0]["videoId"]), (200, "123456789ab"))
+            public.assert_not_called()
+            text = body | {"query": "North Harbor"}
+            self.assertEqual(self.request("/api/youtubeSearch", text), (200, []))
+            public.assert_called_once_with("North Harbor")
+            token.assert_not_called()
+            connected.assert_not_called()
+            self.assertEqual(self.request("/api/youtubeSearch", text | {"account": True}), (200, []))
+            token.assert_called_once_with()
+            connected.assert_called_once_with("test-token", "North Harbor")
+
     def test_api_scan_and_open_saved_report_without_external_calls(self):
         (self.music / "North - Harbor.flac").touch()
         with patch.object(app.releases, "lookup", return_value=[]) as lookup:

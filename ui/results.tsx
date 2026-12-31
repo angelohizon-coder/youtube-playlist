@@ -2,6 +2,7 @@ import {useState} from 'react'
 import {ArrowLeft,ArrowUpRight,Check,ChevronLeft,ChevronRight,Download,FileAudio,Search,Undo2,X} from 'lucide-react'
 import {external,labels,exportCSV,type Report,type Song,type SearchSnapshot,type Status} from './api'
 import {BatchSearch,ReleaseSearch} from './discovery'
+import {AudioPanel} from './audio'
 const filters=['all',...Object.keys(labels)] as ('all'|Status)[]
 const size=40
 // Alias and term edits change what a completed batch search means.
@@ -91,6 +92,9 @@ export function TrackDetails({song:s,demo,disabled,decide,onSaved,onConverting}:
      </div>
    </div>)}
    {demo&&s.candidates.length>0&&<p className="hint">This sample uses fictional filenames. Match decisions are available for your own scans.</p>}
+   {!demo&&s.status!=='missing'&&s.status!=='unavailable'&&<div className="discovery">
+    <AudioPanel song={s} disabled={disabled} lock={onConverting}/>
+   </div>}
    {!demo&&s.candidates.length>0&&<div className="modalBtns">
      {s.manual?<button disabled={disabled} className="outline" onClick={()=>decide('reset')}><Undo2/>Undo my decision</button>:
       <button disabled={disabled} className="outline" onClick={()=>decide('missing')}><X/>Mark as missing</button>}

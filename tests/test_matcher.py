@@ -13,6 +13,12 @@ def compare(title, *files, **details):
 
 
 class MatcherTests(unittest.TestCase):
+    def test_multi_disc_organized_names_are_recognized_on_rescan(self):
+        for prefix in ("2-03", "Disc 2", "03", "11-111"):
+            name = f"{prefix} - North - Harbor.m4a"
+            self.assertEqual(compare("Harbor", name, artist="North")["status"], "found")
+        self.assertNotEqual(compare("Harbor", "1999 - Harbor.m4a")["status"], "found")
+
     def test_user_workflow_preserves_playlist_order_and_repetitions(self):
         tracks = [
             {"title": "Artist A - One Day (Official Music Video)"},

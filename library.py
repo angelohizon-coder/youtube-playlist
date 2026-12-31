@@ -16,8 +16,10 @@ import discovery
 import google_api
 import keywords
 import matcher
+import music_metadata
 import public_playlist
 import releases
+import youtube_search
 from media import EXTENSIONS, MediaFiles
 
 
@@ -86,47 +88,98 @@ def listed_files(raw):
     return list(files.values())
 
 
-def parse_list(raw):
-    """Accept plain titles, Artist - Title, tab-separated rows, and headered CSV."""
-    raw = raw.lstrip('\ufeff').strip()
-    if not raw:
-        raise ValueError("Paste at least one song or choose a playlist file.")
-    first = raw.splitlines()[0]
+_COLUMN_NAMES = {
+    'song': 'title', 'trackname': 'title', 'songtitle': 'title', 'videotitle': 'title',
+    'artistname': 'artist', 'artists': 'artist', 'albumname': 'album', 'release': 'album',
+    'channelname': 'channel', 'channeltitle': 'channel', 'videoownerchanneltitle': 'channel',
+    'uploader': 'channel', 'youtubeid': 'videoid', 'youtubevideoid': 'videoid',
+    'track#': 'tracknumber', 'trackno': 'tracknumber', 'disc#': 'discnumber', 'discno': 'discnumber',
+    'disk': 'disc', 'disknumber': 'discnumber', 'releaseyear': 'year', 'albumartists': 'albumartist',
+    'composers': 'composer', 'genres': 'genre',
+}
+_LINK_COLUMNS = ('videoid', 'youtube', 'youtubeurl', 'youtubemusic', 'youtubemusicurl', 'videourl', 'url')
+_TAG_COLUMNS = ('track', 'tracknumber', 'disc', 'discnumber', 'date', 'releasedate', 'year',
+                'albumartist', 'composer', 'genre')
+_LINK_FIELD = re.compile(r"(?:[a-z]+://|(?:www\.|music\.|m\.)?youtube\.com/|youtu\.be/)", re.I)
+
+
+def _plain_row(line):
+    parts = [field.strip() for field in line.split("\t")]
+    if _LINK_FIELD.match(parts[0]):
+        raise ValueError("For a playlist URL, choose YouTube link. Paste list needs track names.")
+    video = ""
+    if len(parts) > 1 and _LINK_FIELD.match(parts[-1]):
+        video = youtube_search.video_id(parts.pop())
+        if not video:
+            raise ValueError("Use a valid YouTube video link after the track name.")
+    if len(parts) == 1 or (len(parts) == 2 and video):
+        parts = re.split(r"\s+[-–—]\s+", parts[0], maxsplit=1) + parts[1:]
+        if len(parts) == 1:
+            parts.insert(0, "")
+    if len(parts) > 3:
+        raise ValueError("Use artist, title, optional album and an optional YouTube link per row.")
+    return dict(artist=parts[0], title=parts[1], album=parts[2] if len(parts) == 3 else "", videoid=video)
+
+
+def _import_track(values, number):
+    title = values.get('title', '')
+    artist, album, channel = (values.get(key, '') for key in ('artist', 'album', 'channel'))
+    if not title:
+        raise ValueError(f"Missing a title on row {number}. Check the playlist columns.")
+    if len(artist) + len(title) + len(album) > 512 or len(channel) > 512:
+        raise ValueError(f"Use up to 512 characters for artist, title and album on row {number}.")
+    videos = set()
+    for key in _LINK_COLUMNS:
+        value = values.get(key)
+        if not value:
+            continue
+        if key in ('videoid', 'youtube') and re.fullmatch(r'[A-Za-z0-9_-]{11}', value):
+            videos.add(value)
+        elif vid := youtube_search.video_id(value):
+            videos.add(vid)
+    if len(videos) > 1:
+        raise ValueError(f"Conflicting YouTube video IDs on row {number}.")
+    # Preserve the exact legacy track shape when no optional metadata is present.
+    tags = music_metadata.valid_fields({key: values[key] for key in _TAG_COLUMNS if values.get(key)})
+    if album:
+        tags['album'] = album
+    return dict(artist=artist, title=title, channel=channel, videoId=next(iter(videos), ""),
+                unavailable=False, **tags)
+
+
+def _playlist_rows(raw):
+    first = io.StringIO(raw, newline=None).readline()
     delim = '\t' if '\t' in first else ','
-    aliases = {'track': 'title', 'song': 'title', 'track name': 'title', 'song title': 'title',
-               'artist name': 'artist', 'artists': 'artist', 'video title': 'title',
-               'album name': 'album', 'release': 'album'}
-    fields = [x.strip().lower() for x in next(csv.reader([first], delimiter=delim))]
-    fields = [aliases.get(x, x) for x in fields]
-    items = []
-    if 'title' in fields and len(fields) > 1:
+    fields = [re.sub(r'[\s_-]', '', x.casefold()) for x in next(csv.reader([first], delimiter=delim))]
+    fields = [_COLUMN_NAMES.get(x, x) for x in fields]
+    if 'title' not in fields:
+        fields = ['title' if x == 'track' else x for x in fields]
+    if 'title' in fields and len(fields) > 1 and not any(_LINK_FIELD.match(x) for x in fields):
         reader = csv.reader(io.StringIO(raw), delimiter=delim)
         next(reader)
         for row in reader:
             if not any(x.strip() for x in row):
                 continue
-            values = dict(zip(fields, row))
-            title = values.get('title', '').strip()
-            if not title:
-                raise ValueError(f"Missing a title on row {reader.line_num}. Check the CSV columns.")
-            items.append((values.get('artist', '').strip(), title, values.get('album', '').strip()))
+            yield {key: value.strip() for key, value in zip(fields, row)}, reader.line_num
     else:
-        for line in raw.splitlines():
-            if not line.strip():
-                continue
-            if re.match(r"(?:https?://|(?:www\.|music\.)?youtube\.com/|youtu\.be/)", line.strip(), re.I):
-                raise ValueError("For a playlist URL, choose YouTube link. Paste list needs track names.")
-            parts = [field.strip() for field in line.split("\t")]
-            if len(parts) == 3:
-                items.append(tuple(parts))  # YouTube Music clipboard row with album
-            else:
-                parts = re.split(r"\s*\t\s*|\s+[-–—]\s+", line.strip(), maxsplit=1)
-                items.append((parts[0] if len(parts) == 2 else "", parts[-1], ""))
-    if not items or len(items) > 10000 or any(not t or len(t) + len(a) + len(b) > 512 for a, t, b in items):
+        for number, line in enumerate(io.StringIO(raw, newline=None), 1):
+            if line.strip():
+                yield _plain_row(line), number
+
+
+def parse_list(raw):
+    """Import playlist text and optional tags. Never open links or copy URL parameters into tracks."""
+    raw = raw.lstrip('\ufeff').strip(" \r\n")
+    if not raw.strip():
+        raise ValueError("Paste at least one song or choose a playlist file.")
+    items = []
+    for values, number in _playlist_rows(raw):
+        if len(items) >= 10000:
+            raise ValueError("Use up to 10,000 tracks at a time.")
+        items.append(_import_track(values, number))
+    if not items:
         raise ValueError("Use 1–10,000 tracks with up to 512 characters per row.")
-    # Keep legacy track identities stable for scans without album metadata.
-    return [dict(artist=a, title=t, channel="", videoId="", unavailable=False,
-                 **({"album": b} if b else {})) for a, t, b in items]
+    return items
 
 
 def sample():

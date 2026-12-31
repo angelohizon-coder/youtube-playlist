@@ -34,7 +34,9 @@ export function copiedPlaylist(html:string):string[] {
   const seen = new Set<Element>()
   for (const link of fragment.querySelectorAll('a[href]')) {
     const url = youtubeLink(link)
-    if (url?.pathname !== '/watch' || !/^[\w-]{11}$/.test(url.searchParams.get('v') || '')) continue
+    if (url?.pathname !== '/watch') continue
+    const ids = url.searchParams.getAll('v')
+    if (ids.length !== 1 || !/^[\w-]{11}$/.test(ids[0])) continue
     if (link.closest('#thumbnail,ytd-thumbnail,ytmusic-thumbnail-renderer,ytd-compact-video-renderer,ytd-rich-item-renderer') || link.querySelector('img')) continue
     const title = text(link)
     if (!title || /^(?:\d+:){1,2}\d{2}$/.test(title)) continue
@@ -43,11 +45,10 @@ export function copiedPlaylist(html:string):string[] {
     if (row) seen.add(row)
     const music = url.hostname === 'music.youtube.com' || row?.localName.startsWith('ytmusic-')
     const {artist,album} = music && row ? musicMetadata(row) : {artist:'',album:''}
-    if (artist && album) {
-      tracks.push([artist,title,album].join('\t'))
-      continue
-    }
-    tracks.push(artist && !title.startsWith(artist + ' - ') ? artist + ' - ' + title : title)
+    const label = album ? [artist,title,album].join('\t')
+      : artist && !title.startsWith(artist + ' - ') ? artist + ' - ' + title : title
+    // Retain the video ID without carrying over playlist IDs or tracking parameters.
+    tracks.push(label + '\thttps://www.youtube.com/watch?v=' + ids[0])
   }
   return tracks
 }

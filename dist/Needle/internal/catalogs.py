@@ -10,6 +10,7 @@ import time
 from urllib.parse import urlencode
 
 import keywords
+import music_metadata
 
 
 _HOSTS = {"musicbrainz": "musicbrainz.org", "archive": "archive.org"}
@@ -30,7 +31,7 @@ _AUDIO_FORMAT = re.compile(
     r"(?:(?:(?:vbr|cbr|[0-9]{2,4}\s*kbps) )?mp3|mp2|(?:24bit )?flac|aac|ogg(?: vorbis| opus)?|"
     r"vorbis|opus|wav|wave|aiff|alac|m4a|wma|shn|shorten|apple lossless|advanced audio coding|"
     r"windows media audio|mpeg-4 audio)", re.I)
-_AGENT = "NeedleMusicChecker/1.3 ( https://github.com/angelohizon-coder/youtube-playlist )"
+_AGENT = "NeedleMusicChecker/1.4 ( https://github.com/angelohizon-coder/youtube-playlist )"
 
 
 def _fetch(source, path):
@@ -100,6 +101,7 @@ def _mb_query(query):
 
 def _mb_results(data):
     results = []
+    candidates = []
     for recording in _rows(data, "recordings"):
         title = _text(recording.get("title"))
         rid = _text(recording.get("id"))
@@ -119,6 +121,10 @@ def _mb_results(data):
             album_id, album = _text(release.get("id")), _text(release.get("title"))
             if _MBID.fullmatch(album_id) and album:
                 albums.setdefault(album.casefold(), (album_id, album, _date(release.get("date"))))
+                # Preserve evidence from every edition, even those grouped or
+                # omitted in the public search results.
+                candidates.append(dict(title=title, artist=artist, album=album,
+                                       **_release_tags(release, recording["title"])))
         aliases = [s for s in dict.fromkeys(names) if s and s.casefold() != title.casefold()][:8]
         # Do not let dozens of regional editions crowd out other recordings.
         editions = list(albums.values())[:3] or [("", "", _date(recording.get("first-release-date")))]
@@ -126,7 +132,23 @@ def _mb_results(data):
             page = "release/" + album_id if album_id else "recording/" + rid
             results.append(dict(title=title, artist=artist, album=album, albumId=album_id,
                                 aliases=aliases, url="https://musicbrainz.org/" + page, date=date))
-    return results
+    return results, candidates
+
+
+def _release_tags(release, title):
+    tags = music_metadata.valid_fields({"album_artist": _credit(release), "date": release.get("date")})
+    positions = []
+    for disc in release.get("media", []):
+        for item in disc.get("track", []):
+            if item.get("title") and keywords.normalize(_text(item["title"])) != keywords.normalize(title):
+                continue
+            # Search returns only matching tracks. Their array index is not a track number.
+            positions.append(music_metadata.valid_fields({
+                "disc": disc.get("position"), "track": item.get("number") or item.get("position")
+            }))
+    if len(positions) == 1:
+        tags.update(positions[0])
+    return tags
 
 
 def _track(artist, title):
@@ -217,7 +239,7 @@ def _lookup(source, query, album_id="", torrents=False):
         raise ValueError(f"{_LABELS[source]} returned unreadable catalog data.") from exc
 
 
-def search(source: str, query: str) -> list[dict]:
+def search(source: str, query: str, *, _for_tags=False) -> list[dict]:
     torrents = source == "archive_torrents"
     if torrents:
         source = "archive"
@@ -227,7 +249,40 @@ def search(source: str, query: str) -> list[dict]:
         raise ValueError("Enter 1–512 characters to search for.")
     # The two Archive modes share one rate limit but cache separately.
     with _LOCKS[source]:
-        return deepcopy(_lookup(source, _text(query), torrents=torrents))
+        result = _lookup(source, _text(query), torrents=torrents)
+        if source == "musicbrainz":
+            public, candidates = result
+            result = candidates if _for_tags else public
+        return deepcopy(result)
+
+
+def _recording_key(artist, title):
+    base, edition = keywords.split_edition(title)
+    return keywords.normalize(artist), keywords.normalize(base), keywords.normalize(edition)
+
+
+def album_tags(track: dict) -> dict:
+    """Supply only the release fields on which exact recording matches agree."""
+    playlist = music_metadata.tags_for(track)
+    artist, title = playlist.get("artist", ""), playlist.get("title", "")
+    wanted = _recording_key(artist, title)
+    if not wanted[0] or not wanted[1]:
+        return {}
+    album = keywords.normalize(playlist.get("album", ""))
+    candidates = search("musicbrainz", f"{artist} {title}"[:512], _for_tags=True)
+    matches = [row for row in candidates
+               if _recording_key(row["artist"], row["title"]) == wanted
+               and (not album or keywords.normalize(row["album"]) == album)]
+    if not matches or len({keywords.normalize(row["album"]) for row in matches}) != 1:
+        return {}
+    first = matches[0]
+    tags = {"album": first["album"]}
+    for field in ("album_artist", "date"):
+        if field in first and all(row.get(field) == first[field] for row in matches):
+            tags[field] = first[field]
+    if len({(row.get("disc"), row.get("track")) for row in matches}) == 1:
+        tags.update({key: first[key] for key in ("disc", "track") if key in first})
+    return music_metadata.valid_fields(tags)
 
 
 def tracklist(source: str, album_id: str) -> list[str]:

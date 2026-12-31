@@ -14,7 +14,9 @@ from pathlib import Path
 import conversion
 import discovery
 import google_api
+import organizer
 import releases
+import youtube_search
 from library import Library
 
 WEB = Path(__file__).resolve().parent / 'web'
@@ -37,6 +39,7 @@ def choose_folder():
 class AppServer(ThreadingHTTPServer):
     def __init__(self, home):
         self.lib = Library(home)
+        self.organizer = organizer.Organizer()
         self.secret = secrets.token_urlsafe(32)
         self.last_use = time.monotonic()
         self.busy = threading.Lock()
@@ -58,13 +61,25 @@ class AppServer(ThreadingHTTPServer):
             return {}
         if action == 'folder':
             return {'folder': choose_folder()}
+        if action == 'youtubeSearch':
+            track = organizer.track_info(body.get('track'))
+            account = self.lib.token if body.get('account') is True else None
+            return youtube_search.find(track, body.get('query', ''), account)
+        if action == 'audioInfo':
+            info = self.organizer.info(organizer.track_info(body.get('track')))
+            return dict(info, connected=bool(self.lib.setting('auth')))
+        if action == 'organize':
+            return self.organizer.save(body)
         if action == 'convert':
             if set(body) != {'format'} or body['format'] not in ('mp3', 'flac'):
                 raise ValueError("Choose MP3 or FLAC and select your file in Windows.")
             return conversion.convert(body['format'])
         if action == 'connect':
-            return self.lib.connect(body['config'], body['drive'] is True)
+            result = self.lib.connect(body['config'], body['drive'] is True)
+            self.organizer = organizer.Organizer()
+            return result
         if action == 'clear':
+            self.organizer = organizer.Organizer()
             return self.lib.clear(body.get('disconnect') is True)
         if action == 'playlists':
             return google_api.playlists(self.lib.token())
@@ -145,7 +160,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.respond(200, {})
             # Discovery has its own per-source concurrency limits and never
             # touches the library. A slow provider must not lock local scans.
-            if action in ('discover', 'tracklist'):
+            if action in ('discover', 'tracklist') or (action == 'youtubeSearch' and body.get('account') is not True):
                 return self.respond(200, app.run(action, body))
             if not app.busy.acquire(blocking=False):
                 return self.respond(409, {'error': 'Another task is running. Try again when it finishes.'})

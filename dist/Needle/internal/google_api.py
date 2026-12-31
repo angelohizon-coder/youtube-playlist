@@ -76,6 +76,8 @@ def _http_message(error: HTTPError, service: str) -> str:
 
 def _request(url: str, *, token="", params=None, form=None) -> dict:
     service = "YouTube" if url.startswith(_YOUTUBE) else "Google Drive" if url.startswith(_DRIVE) else "Google sign-in"
+    if url == _YOUTUBE + "search":
+        service = "YouTube search"
     headers = {"Accept": "application/json"}
     if token:
         headers["Authorization"] = "Bearer " + token
@@ -188,6 +190,18 @@ def _items(url, token, key, **params):
             raise ValueError("Google repeated a results page. Retry the scan.")
         visited.add(next_token)
         params["pageToken"] = next_token
+
+
+def search_videos(token: str, query: str) -> list[dict]:
+    """Fetch one page of video identities only through the optional connected account."""
+    result = _request(_YOUTUBE + "search", token=token, params={
+        "part": "snippet", "q": query, "type": "video", "maxResults": 25,
+        "fields": "items(id/videoId,snippet(title,channelTitle))",
+    })
+    items = result.get("items", [])
+    if not isinstance(items, list):
+        raise ValueError("YouTube search returned unreadable results.")
+    return items[:25]
 
 
 def playlists(token: str) -> list[dict]:

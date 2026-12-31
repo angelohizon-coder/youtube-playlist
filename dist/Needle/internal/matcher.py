@@ -8,7 +8,7 @@ import keywords
 from media import EXTENSIONS
 
 
-_TRACK_NO = re.compile(r"^\s*(?:\d{1,3}\s*[-.)]\s+|0\d\s+)")
+_TRACK_NO = re.compile(r"^\s*(?:(?:disc \d{1,4}|\d{1,4}-\d{2,4}|\d{1,3})\s*[-.)]\s+|0\d\s+)")
 _SEPARATOR = re.compile(r"\s+[-/]\s+|[|–—「『]")
 # IDs are case-sensitive. Look for the standalone ID, including yt-dlp's -ID suffix.
 _ID = re.compile(r"(?<![A-Za-z0-9_])([A-Za-z0-9_-]{11})(?![A-Za-z0-9_-])")
@@ -61,7 +61,8 @@ def _trigrams(value):
 
 
 class _Library:
-    def __init__(self, files, video_ids):
+    def __init__(self, files, video_ids, exact_only=False):
+        self.exact_only = exact_only
         self.files = []
         self.pairs = []
         self.by_id = defaultdict(list)
@@ -85,6 +86,8 @@ class _Library:
             self.full[_key(label)].append(index)
             parts = _split(label)
             self.pairs.append(sorted(map(_key, parts)) if len(parts) == 2 else None)
+            if self.exact_only:
+                continue
             # A different video ID or a bare number may be significant.
             # Ignore them only when looking for possible matches.
             plain = re.sub(r"^\d{2}\s+", "", _BRACKETED_ID.sub("", stem))
@@ -174,6 +177,8 @@ class _Library:
         hits = [i for i in names if not pair or not self.pairs[i] or pair == self.pairs[i]]
         if hits:
             return matched(hits, "The name matches after formatting cleanup.")
+        if self.exact_only:
+            return result("missing", "No exact local match.")
 
         # Never promote weak evidence (another artist, alternate edition,
         # missing artist or spelling difference) to a confirmed match.
@@ -201,8 +206,8 @@ class _Library:
         return result("missing", "No matching filename in the scanned folders.")
 
 
-def match_tracks(tracks, files):
+def match_tracks(tracks, files, *, exact_only=False):
     """Return one comparison per playlist item, preserving order and repetitions."""
     tracks = list(tracks)
-    library = _Library(files, {t["videoId"] for t in tracks if t.get("videoId")})
+    library = _Library(files, {t["videoId"] for t in tracks if t.get("videoId")}, exact_only)
     return [library.match(track) for track in tracks]

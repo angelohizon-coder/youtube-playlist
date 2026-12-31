@@ -5,6 +5,7 @@ import {
  type Discovery,type Keywords,type ReleaseLink,type SearchOptions,type SearchSnapshot,type Song
 } from './api'
 import './discovery.css'
+import {AudioPanel} from './audio'
 
 const sourceNames={...providers,...searchGroups}
 
@@ -200,6 +201,8 @@ export function ReleaseSearch({song,demo,onSaved,onConverting}:{song:Song;demo:b
    finally{setBusy('')}
  }
  return <div className="discovery">
+  {!demo&&<AudioPanel song={song} terms={terms} expand={noResults} disabled={!!busy}
+    lock={active=>{setBusy(active?'audio':'');onConverting(active)}}/>}
   <label htmlFor="query">Search terms</label>
   <input id="query" ref={input} maxLength={512} value={query} disabled={!!busy} onChange={e=>edit(e.target.value)}
    onKeyDown={e=>{if(e.key==='Enter'&&!e.nativeEvent.isComposing)lookup(false)}}/>

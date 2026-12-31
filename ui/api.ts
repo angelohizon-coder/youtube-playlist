@@ -17,6 +17,7 @@ export type Keywords = {
 }
 export type Song = Keywords & {
   title:string; artist:string; channel:string; videoId:string; status:Status; reason:string
+  track?:string; disc?:string; album_artist?:string; date?:string; genre?:string; composer?:string
   key:string; search:string; album?:string; manual?:boolean; discovery?:SearchSnapshot
   candidates:{id:string;name:string;path:string;url:string}[]
 }
