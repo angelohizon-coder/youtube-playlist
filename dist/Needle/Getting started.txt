@@ -4,7 +4,7 @@ Needle is a free Windows x64 app. Convert audio saves tagged copies of one recor
 
 ## Open the app
 
-Double-click Needle.exe. For another PC, extract Needle-Windows.zip in full, then run Needle.exe. Keep the internal folder next to the launcher. Needle is an unsigned local build. It includes its own runtime and uses the Windows default browser. No separate Python or Node installation is needed to use it.
+Download [Needle-Windows.zip](https://github.com/angelohizon-coder/youtube-playlist/raw/main/dist/Needle-Windows.zip) and extract it in full. Open the extracted Needle folder and double-click Needle.exe. Keep ffmpeg.exe, all seven DLLs and the internal folder beside it. Needle is an unsigned local build. It includes its own runtime and uses the Windows default browser. You do not need to install Python, Node or FFmpeg separately.
 
 Choose Check playlist → Try a sample to see a fictional library. Sample scans stay out of history. Quit Needle stops the local server. If you close the browser, the server exits after about three minutes without a heartbeat once any active task finishes.
 
@@ -27,7 +27,7 @@ Google Drive downloads are optional. During connection, select Check Google Driv
 
 When you convert with a link, Needle requests public song details from YouTube unless you have already supplied the title and artist or fetched details. Get details from YouTube previews the same information. Only the video ID goes into the lookup. If the lookup fails, Needle uses your edits, recognized local tags and the filename. The saved source link omits tracking and playlist data.
 
-Conversion requires [FFmpeg](https://ffmpeg.org/download.html). Place a trusted ffmpeg.exe beside Needle.exe or select it when prompted. The ZIP excludes FFmpeg.
+Needle runs [FFmpeg](https://ffmpeg.org/) as a separate program. The Windows ZIP includes the unmodified [FFmpeg 9.1 shared build for Windows x64](https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/tag/autobuild-2026-12-30-12-43) under the GNU LGPL v3 or later. See the [corresponding FFmpeg source](https://github.com/FFmpeg/FFmpeg/commit/8cae55430e), build details and license texts in internal/licenses.
 
 ## Organize an entire playlist
 
@@ -109,7 +109,7 @@ Browser searches offers more options, including [Free Music Archive](https://fre
 4. Best available copies supported streams directly, keeping AAC or ALAC in M4A, Opus in Opus, Vorbis in Ogg, MP3 in MP3 and FLAC in FLAC. Other supported inputs are decoded to FLAC. You can explicitly choose MP3 or FLAC. Re-encoding to MP3 is lossy and FLAC cannot restore missing detail.
 5. Organize audio reads the first audio track and keeps recognized embedded tags. Missing fields come from the playlist. Optional MusicBrainz lookup uses the artist and title to fill reliable album details. Needle omits disputed or unknown values. It adds the YouTube URL where the format permits. In M4A, the URL uses an empty comment field and leaves existing comments intact.
 
-Needle creates a separate file such as North/Evening/1-03 - North - Harbor.m4a, omitting unknown parts. It never replaces an existing file. Scan the destination again to update your report. For conversion you need a trusted local [FFmpeg](https://ffmpeg.org/download.html) installation. Put ffmpeg.exe beside Needle.exe, use PATH or FFMPEG_PATH, or choose it when prompted. The ZIP does not include FFmpeg.
+Needle creates a separate file such as North/Evening/1-03 - North - Harbor.m4a, omitting unknown parts. It never replaces an existing file. Scan the destination again to update your report. Needle automatically detects the bundled ffmpeg.exe. Set FFMPEG_PATH to use a different trusted copy.
 
 ## Choose a filename manually
 

@@ -1,5 +1,6 @@
 """Build the portable Windows x64 release offline after npm run build."""
 
+from hashlib import sha256
 import os
 from pathlib import Path
 import subprocess
@@ -12,6 +13,22 @@ PYTHON = Path(sys.base_prefix)
 MODULES = ("app.py", "analysis.py", "catalogs.py", "conversion.py", "discovery.py", "enrichment.py", "google_api.py", "keywords.py",
            "library.py", "matcher.py", "media.py", "music_metadata.py", "openverse.py", "organizer.py",
            "public_playlist.py", "releases.py", "studio.py", "youtube_search.py")
+
+# FFmpeg n9.1-69-g8cae55430e for Windows x64. Only ship verified files
+# from the tracked portable tree, never an arbitrary local converter.
+FFMPEG_FILES = {
+    "Needle/ffmpeg.exe": "8822ca3095696cbb023188b4477ec4ebd89333b97cf835935d5294265284fbe2",
+    "Needle/avcodec-63.dll": "64d9492f128d6cf61758138ea8f784345817a58be6b5d4be0d92b095e282586d",
+    "Needle/avdevice-63.dll": "d270335ccf74f09e3ef4770b82bc567ad4182ca598988bae4a43fc464f1833e0",
+    "Needle/avfilter-12.dll": "fbb9fc68ccb11eeb90cdeb88eac908719495ea6196b219801f659b59be1a8295",
+    "Needle/avformat-63.dll": "354c211b34f81607066b777101dcdf48e3ff2d99b748b28d29dc7a0603c9929b",
+    "Needle/avutil-61.dll": "436d4790a2e4576d0ddce6f23377eba2a0afe81c4aa142038dfecfd608021393",
+    "Needle/swresample-7.dll": "d3c96491c5e52cfff8d05ac112d4797a1c8bdd1e31f2ce45bb3d698ad1414903",
+    "Needle/swscale-10.dll": "b057f0bfd59ec5f9932f7b31eb9e29666122cc11caca544841c14808c5cd9acc",
+    "Needle/internal/licenses/FFmpeg-LGPLv3.txt": "da7eabb7bafdf7d3ae5e9f223aa5bdc1eece45ac569dc21b3b037520b4464768",
+    "Needle/internal/licenses/FFmpeg-GPLv3.txt": "8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903",
+    "Needle/internal/licenses/FFmpeg-build.txt": "3e88621bd7d61498c8a2006456aa064880df634d8a1d0274343e8d95439c445b",
+}
 
 LAUNCHER = r'''
 using System;
@@ -87,6 +104,17 @@ def add(archive: ZipFile, name: str, data: bytes):
     archive.writestr(ZipInfo(name), data, compress_type=archive.compression)
 
 
+def add_ffmpeg(archive: ZipFile, dist: Path):
+    for name, expected in FFMPEG_FILES.items():
+        source = dist / name
+        if source.resolve() != source or not source.is_file():
+            raise SystemExit(f"Missing or redirected {name}. Restore the tracked FFmpeg files.")
+        data = source.read_bytes()
+        if sha256(data).hexdigest() != expected:
+            raise SystemExit(f"Unexpected {name} checksum. Restore the pinned FFmpeg distribution.")
+        add(archive, name, data)
+
+
 def build_stdlib(build: Path):
     lib = PYTHON / "Lib"
     with ZipFile(build / "python312.zip", "w") as stdlib:
@@ -152,12 +180,12 @@ def main():
         directory.mkdir(parents=True, exist_ok=True)
     compile_launcher(build)
     build_stdlib(build)
-    # Always assemble the archive from known sources, never from an existing install.
+    # Only include explicit inputs. Local settings and unrelated files stay out.
     pending = build / "Needle-Windows.zip"
     with ZipFile(pending, "w", compression=ZIP_DEFLATED) as archive:
+        add_ffmpeg(archive, dist)
         add(archive, "Needle/Needle.exe", (build / "Needle.exe").read_bytes())
         guide = (ROOT / "README.md").read_text(encoding="utf-8").split("## Build and verify")[0]
-        guide = guide.replace("**dist/Needle/Needle.exe**", "**Needle.exe**").replace("dist/Needle-Windows.zip","Needle-Windows.zip")
         add(archive, "Needle/Getting started.txt", guide.replace("**","").replace(chr(96),"").encode("utf-8-sig"))
         runtime(archive, build)
         for name in MODULES:
@@ -172,6 +200,8 @@ def main():
             add(archive, "Needle/internal/" + asset.relative_to(ROOT).as_posix(), asset.read_bytes())
     with ZipFile(pending) as bundle:
         for member in bundle.namelist():
+            if member in FFMPEG_FILES:
+                continue  # Already verified in place. Do not rewrite the build inputs.
             target = dist / member
             if target.resolve() != target:
                 raise SystemExit(f"Unexpected redirected output path: {target}")

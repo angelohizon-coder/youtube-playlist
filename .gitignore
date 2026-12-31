@@ -14,9 +14,7 @@ credentials*.json
 .test-data/
 *.spec
 *.zip
-# Optional per-PC converter. Keep it out of the repository and portable package.
-/dist/Needle/ffmpeg.exe
 
-# Keep the downloadable Windows app and its bundled Python standard library.
+# Keep the Windows package and its bundled Python standard library.
 !/dist/Needle-Windows.zip
 !/dist/Needle/internal/runtime/python312.zip
