@@ -11,6 +11,7 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+import discovery
 import google_api
 import releases
 from library import Library
@@ -70,6 +71,12 @@ class AppServer(ThreadingHTTPServer):
             return self.lib.report(body['id'], body.get('decision'))
         if action == 'lookup':
             return releases.lookup(body['query'], body['quality'])
+        if action == 'discover':
+            return discovery.discover(body)
+        if action == 'tracklist':
+            return discovery.tracklist(body)
+        if action == 'remember':
+            return self.lib.remember(body)
         raise ValueError("Unknown action.")
 
 
@@ -131,6 +138,10 @@ class Handler(BaseHTTPRequestHandler):
             app.last_use = time.monotonic()
             if action == 'ping':
                 return self.respond(200, {})
+            # Discovery has its own per-source concurrency limits and never
+            # touches the library. A slow provider must not lock local scans.
+            if action in ('discover', 'tracklist'):
+                return self.respond(200, app.run(action, body))
             if not app.busy.acquire(blocking=False):
                 return self.respond(409, {'error': 'Another task is running. Try again when it finishes.'})
             try:

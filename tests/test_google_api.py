@@ -149,6 +149,22 @@ class GoogleTests(unittest.TestCase):
         self.assertNotIn("alt", request.call_args.kwargs["params"])
 
     @patch.object(google, "_request")
+    def test_nested_drive_branches_beyond_batch_size_and_empty_folders(self, request):
+        def folder(name, parent):
+            return dict(id=name, name=name, parents=[parent], mimeType=google._FOLDER)
+
+        request.side_effect = [
+            ROOT, {"files": [folder(f"Branch{i}", "ROOT") for i in range(31)]},
+            {"files": [folder("Disc", "Branch0")]},
+            {"files": [folder("Live", "Disc"), dict(id="s", name="S.mp3", parents=["Branch30"])]},
+            {"files": [dict(id="t", name="T.FLAC", parents=["Live"])]},
+        ]
+        files = google.drive_files("token", "")
+        self.assertEqual(files.subfolder_count, 33)
+        self.assertEqual([f["path"] for f in files],
+                         ["My Drive/Branch30/S.mp3", "My Drive/Branch0/Disc/Live/T.FLAC"])
+
+    @patch.object(google, "_request")
     def test_folder_link_and_incomplete_search(self, request):
         request.side_effect = [{**ROOT, "driveId": "shared"}, {"files": [], "incompleteSearch": True}]
         with self.assertRaisesRegex(ValueError, "incomplete"):

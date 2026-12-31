@@ -12,7 +12,9 @@ Choose **Try a sample** to see a fictional library. Sample scans do not enter hi
 
 1. In YouTube or YouTube Music, select the playlist rows you want and copy them. In **Paste list**, press Ctrl+V. Check the extracted titles before scanning. If your browser copies only the visible rows, paste in batches. Keep one track per line, preferably `Artist - Title`. You can also type titles or import a UTF-8 TXT, CSV or TSV file. A CSV needs a header such as `Artist,Title`.
 2. Choose **This PC** and **Browse folders**. Select a local folder or your existing [Google Drive for desktop](https://support.google.com/a/users/answer/13022292?hl=en) folder in File Explorer. Let Drive finish syncing. If you have no local folder, choose **Paste filenames** and provide one filename or path per line, including the extension. Needle only compares the names you provide and never opens pasted paths.
-3. Select **Scan library**. Folder scans include subfolders. Network paths, junctions and linked directories are excluded. Select a drive-letter path. The scanner stops if it cannot read a directory or finds no recognized media.
+3. Select **Scan library**. Needle checks the selected folder and every level of its subfolders. The report counts the subfolders visited, including empty ones. Select a drive-letter path. Network paths, junctions and symbolic links are excluded. The scanner stops if it cannot read a directory or finds no recognized media.
+
+For richer search suggestions, include an optional Album column in CSV or TSV files. You can also paste tab-separated artist, title and album rows. When YouTube Music includes an identifiable album link and artist in copied rows, Needle keeps the album name.
 
 **YouTube link** can also try up to 20 public or unlisted playlists separated by spaces or new lines. This sends playlist IDs to YouTube to read public page metadata, without an API key, sign-in or cookies. It does not download audio or video. YouTube may block requests, hide items or change the page format. If a page cannot be read completely, use **Paste list**. For private playlists, copy rows from the browser where you can already see them. You can keep your playlists and Drive folders private.
 
@@ -30,12 +32,22 @@ If setup fails, check that you downloaded the Desktop app JSON, selected the pro
 
 ## Read the report
 
-- **Missing** means the scan found no matching filename, or you rejected the suggestions. The Nyaa link opens a search page. **Find releases** lets you edit the query, filter by audio quality and request up to 20 [listing pages](https://github.com/nyaadevs/nyaa/blob/master/nyaa/templates/rss.xml). Search by artist or album if the full title returns no results. Check each listing for the recording you want. If the listing service is unavailable, the search URL remains available. Needle never downloads media, magnets or torrent files.
+- **Missing** means the scan found no matching filename, or you rejected the suggestions. Select **Find releases** for search options. The Nyaa shortcut opens a browser search.
 - **Found** uses a video ID in a filename or strong title and artist evidence. The checker uses filenames and playlist metadata. It cannot verify audio contents or identify arbitrary filenames.
-- **Review** includes uncertain artist or recording matches. Compare the suggested paths, then confirm a match or mark the track as missing. Undo a decision from the track details.
+- **Review** includes uncertain artists, reordered words, phonetic spellings and alternate recordings. Compare the suggested paths, then confirm a match or mark the track as missing. Undo a decision from the track details.
 - **Duplicates** are multiple matching filenames. They can include different formats or editions. No files are changed.
 - **Unavailable** identifies items without a usable title, including inaccessible videos.
 - **Export CSV** exports the filtered rows across all pages. Choose **All tracks** first for the complete report. The CSV can include file paths and search links. Treat it as private.
+
+## Find releases
+
+Type words in any order in **Filter tracks** to search across the playlist title, artist, album, channel, saved terms and candidate filenames. Filtering stays on this PC.
+
+1. For a missing track, select **Find releases**. Try an editable suggestion or type your own keywords. Needle strips common video labels, keeps recording versions and suggests alternatives from available artist names, kana readings, bilingual titles, album names and show credits. It leaves unknown kanji readings and translations alone.
+2. **Search all** requests metadata from [MusicBrainz](https://musicbrainz.org/doc/MusicBrainz_API/Search), [iTunes](https://performance-partners.apple.com/search-api) and [Nyaa](https://github.com/nyaadevs/nyaa/blob/master/nyaa/templates/rss.xml). Choose a single source to limit requests. The Japan or United States storefront applies to iTunes. The audio quality filter applies to Nyaa. Use the browser links for VGMdb, Bandcamp, Google or the three in-app sources. These links also work when an in-app request fails.
+3. **Broaden search** tries the current terms and up to two distinct alternatives, including album names or alternate titles from matching catalog entries. Expand **Searches** to see which terms ran. Strong, possible and weak matches include reasons. Matching entries share a result when artist, title and album agree. Use **Tracklist** to inspect returned album tracks where available. A result never marks a local file as found. Needle never downloads media, magnets or torrent files.
+4. **Remember on this PC** saves a preferred search per track and up to eight aliases per artist. Saved aliases also help the next local scan. **Forget search** restores the default keywords for that track. To remove shared aliases, clear the field and save.
+5. **Search missing tracks** lets you select up to ten distinct missing tracks on the current page and run their displayed queries sequentially. Stop at any time. Open **Find releases** on each row to see results for this report session.
 
 ## Privacy and storage
 
@@ -43,7 +55,7 @@ The UI binds to 127.0.0.1 on a random port. Launch the app again instead of book
 
 The database is stored at `%LOCALAPPDATA%\Needle\library.sqlite`. Google credentials are protected by Windows DPAPI for your Windows user. The scan reports, filenames, saved inputs, and decisions are local data in SQLite. The app keeps up to ten reports, pruning reports older than 28 days on use. Decisions are remembered for the same tracks and candidate files. Clear history to remove scans, saved inputs and decisions. Disconnect also removes the locally stored credentials. You can revoke account consent under [Google connections](https://myaccount.google.com/connections).
 
-Scans do not contact Nyaa. Opening a search or requesting listings sends your search terms and category to the site. No Google tokens or folder paths are needed for the listing search.
+Scans do not contact release sites. Only explicit searches send terms and relevant filters to the selected services. Broadening can also use artist aliases, alternate titles, channel or show names and album titles. Opening tracklists sends the album identifier and applicable storefront. No Google tokens, library paths or files are included in these requests. Catalog responses are cached in memory. Saved searches and aliases stay in the local database until you remove them, clear history or reconnect an account.
 
 ## Build and verify from source
 
@@ -59,4 +71,4 @@ python -B -I tools/package.py
 npm.cmd run test:browser
 ```
 
-If Python is outside PATH, substitute its full executable path using PowerShell's call operator. The included app icon can be rebuilt from the vector source with `node tools/icon.mjs`. Close the launcher before rebuilding. Build outputs are in dist. The test launcher writes to an isolated test database and uses synthetic files, a mocked listing response and a mocked network failure.
+If Python is outside PATH, substitute its full executable path using PowerShell's call operator. The included app icon can be rebuilt from the vector source with `node tools/icon.mjs`. Close the launcher before rebuilding. Build outputs are in dist. The test launcher writes to an isolated test database and uses synthetic files, simulated catalog responses and network failures.

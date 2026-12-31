@@ -114,6 +114,52 @@ class LibraryTests(Workspace):
         self.assertEqual(self.lib.info()["history"][0]["missing"], 1)
         self.assertEqual(song.stat().st_size, 0)
 
+    def test_every_branch_and_depth_including_empty_folders(self):
+        left = self.music / "A" / "B" / "C" / "D" / "Disc 1"
+        right = self.music / ".hidden" / "Album"
+        for folder in (left, right, self.music / "Empty"):
+            folder.mkdir(parents=True)
+        for folder in (left, right):
+            (folder / "North - Harbor.flac").touch()
+        (self.music / "North - Meadow.dsf").touch()
+        (self.home / "North - Harbor.flac").touch()  # outside the selected folder
+        report = self.lib.scan(self.form)
+        self.assertEqual(report["subfolderCount"], 8)
+        self.assertEqual(report["fileCount"], 3)
+        self.assertEqual([r["status"] for r in report["rows"]], ["duplicate", "found"])
+        self.assertEqual(self.lib.report(report["id"]), report)
+        self.assertEqual({Path(c["path"]).parent for c in report["rows"][0]["candidates"]},
+                         {left, right})
+
+    def test_csv_and_copied_album_are_kept_in_searches(self):
+        for text in ["Artist,Title,Album Name\nNorth,Harbor,Coast",
+                     "North\tHarbor\tCoast\nSouth - Station"]:
+            report = self.lib.scan(dict(self.form, text=text, library="names", filenames="other.mp3"))
+            row = report["rows"][0]
+            self.assertEqual(row["album"], "Coast")
+            self.assertIn("North Coast", row["variants"])
+            self.assertNotIn("subfolderCount", report)
+
+    def test_saved_query_is_per_track_and_aliases_are_per_artist(self):
+        data = dict(self.form, library="names", filenames="Other.mp3",
+                    text="North - Harbor\nNorth - Station\nElse - Harbor")
+        report = self.lib.scan(data)
+        track = report["rows"][0]
+        self.lib.remember(dict(track=track, query="North Coast", aliases=["Norte"]))
+        reopened = library.Library(self.home / "settings")
+        for updated in (reopened.report(report["id"]), reopened.scan(data)):
+            a, b, c = updated["rows"]
+            self.assertEqual((a["query"], a["key"]), ("North Coast", track["key"]))
+            self.assertEqual(parse_qs(urlsplit(a["search"]).query)["q"], ["North Coast"])
+            self.assertEqual(b["query"], "North Station")
+            self.assertIn("Norte Station", b["variants"])
+            self.assertEqual(c["aliases"], [])
+        self.assertEqual(reopened.remember(dict(track=track, query="", aliases=["Norte"]))["query"],
+                         "North Harbor")
+        reopened.clear(disconnect=False)
+        self.assertEqual(reopened.preferences(), {})
+        self.assertEqual(reopened.scan(data)["rows"], report["rows"])
+
     def test_invalid_empty_and_unreadable_folders_do_not_create_false_misses(self):
         notes = self.music / "notes.txt"
         notes.touch()
@@ -276,6 +322,20 @@ class LocalAPITests(Workspace):
             self.assertEqual(self.request("/api/lookup", {"query": "Meadow", "quality": "any"}),
                              (200, []))
             lookup.assert_called_once_with("Meadow", "any")
+
+    def test_discovery_routes_and_invalid_requests(self):
+        track = dict(title="Meadow", artist="North")
+        body = dict(track=track, query="North Meadow", source="itunes")
+        with patch("catalogs.search", return_value=[]) as search:
+            self.assertEqual(self.request("/api/discover", body)[0], 200)
+            search.assert_called_once_with("itunes", "North Meadow", "JP")
+        with patch("catalogs.tracklist", return_value=["North — Meadow"]) as listing:
+            self.assertEqual(self.request("/api/tracklist", dict(source="itunes", albumId="12")),
+                             (200, ["North — Meadow"]))
+            listing.assert_called_once_with("itunes", "12", "JP")
+        self.assertEqual(self.request("/api/remember", body | {"aliases": ["Norte"]})[0], 200)
+        for name in ("discover", "remember", "tracklist"):
+            self.assertEqual(self.request("/api/" + name, {})[0], 400)
 
     def test_cli_uses_isolated_database_and_does_not_open_browser_in_test_mode(self):
         port = self.home / "port.txt"

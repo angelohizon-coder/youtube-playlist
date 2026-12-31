@@ -107,7 +107,7 @@ function App(){
   {error&&<div className="notice warn" role="alert"><TriangleAlert/><span>{error}</span></div>}</>
  const close=()=>show(null)
  const clear=(disconnect:boolean)=>run('Clearing local data…',async()=>{
-    if(!confirm('Erase saved scans, choices and inputs on this PC'+(disconnect?' and remove the saved Google sign-in?':'?')))return
+    if(!confirm('Erase saved scans, choices, searches, aliases and inputs on this PC'+(disconnect?' and remove the saved Google sign-in?':'?')))return
     setInfo(await request('clear',{disconnect}));setForm(initial);setReport(null);setSong(null);setOptions([]);close()
  })
  if(done)return <main className="goodbye"><img src="/needle.svg" width="48"/><h1>Needle has closed.</h1><p>You can close this tab.</p></main>
@@ -169,8 +169,8 @@ function App(){
       </>:<>
       <label htmlFor="folder">{form.library==='drive'?<>Drive folder link <small>Optional</small></>:'Music folder path'}</label>
       <div className="field"><FolderOpen/><input id="folder" value={form.folder} placeholder={form.library==='drive'?'Leave blank to scan My Drive':'Choose a folder or paste its path'} onChange={e=>update({folder:e.target.value})}/></div>
-      {form.library==='drive'?<p className="hint">Includes subfolders. Skips trash and shortcuts.</p>:<>
-       <p className="hint">Choose a local folder or your Google Drive folder in File Explorer. Subfolders are included.</p>
+      {form.library==='drive'?<p className="hint">Scans all subfolders. Skips trash and shortcuts.</p>:<>
+       <p className="hint">Scans the selected folder and all its subfolders, including synced Drive folders. Skips links and junctions.</p>
        <button className="text" disabled={!!busy} onClick={()=>run('Choose a folder in Windows…',async()=>{
          const {folder}=await request<{folder:string}>('folder')
          if(folder)update({folder})
@@ -196,7 +196,7 @@ function App(){
        setReport(await request('report',{id:h.id}));setReportPage(p=>p+1);window.scrollTo(0,0)
      })}><ListMusic/><b>{h.name}</b><span>{h.total} tracks · {h.missing} missing</span><time>{fmt(h.created)}</time><ChevronRight/></button>)}
    </section>}
-   <footer className="row between"><span>Needle 1.1.0 · Stored on this PC</span><button className="text" disabled={!!busy} onClick={()=>show('quit')}><Power/>Quit Needle</button></footer>
+   <footer className="row between"><span>Needle 1.2.0 · Stored on this PC</span><button className="text" disabled={!!busy} onClick={()=>show('quit')}><Power/>Quit Needle</button></footer>
   </main>
   {dialog&&<Modal title={{connect:'Connect Google',settings:'Settings',list:'Your playlists',song:song?.status==='missing'?'Find releases':'Track details',quit:'Quit Needle?'}[dialog]} locked={!!busy} close={close}>
     {dialog==='connect'&&<>
@@ -225,7 +225,9 @@ function App(){
         const links=[...new Set([...form.link.split(/\s+/).filter(Boolean),url])]
         update({link:links.join(' '),name:links.length===1?o.title:''});close()
       }}><ListMusic/>{o.title}<ChevronRight/></button>)}</>}
-    {dialog==='song'&&song&&report&&<TrackDetails song={song} demo={report.demo} disabled={!!busy} decide={pick=>run('Saving decision…',async()=>{
+    {dialog==='song'&&song&&report&&<TrackDetails song={song} demo={report.demo} disabled={!!busy}
+     onSaved={async()=>{setReport(await request<Report>('report',{id:report.id}))}}
+     decide={pick=>run('Saving decision…',async()=>{
       setReport(await request('report',{id:report.id,decision:{key:song.key,pick}}))
       setInfo(await request('state'));close()
     })}/>}
@@ -233,9 +235,9 @@ function App(){
      <h3>Free scans</h3>
      <p>Paste list works offline. YouTube link reads publicly available playlist details from YouTube. Neither requires a Google Cloud project, API key or payment card. Use a Google Drive folder already visible in File Explorer or paste filenames.</p>
      <h3>Saved on this PC</h3>
-     <p>Needle keeps your 10 latest scans for up to 28 days. Confirmed choices carry over when the same files match. Clearing history also removes saved inputs and choices.</p>
+     <p>Needle keeps your 10 latest scans for up to 28 days. Confirmed choices carry over when the same files match. Clearing history also removes saved inputs, choices, searches and artist aliases.</p>
      <button className="outline" onClick={()=>clear(false)}>Clear history</button>
-     <h3>Search privacy</h3><p>Scanning sends nothing to Nyaa. When you search, only your search terms and audio category are included in the request. Results link to listing pages.</p>
+     <h3>Search privacy</h3><p>Scans never contact release sites. Search sends your keywords to the selected sources, with the iTunes storefront or Nyaa category where applicable. Broaden search tries additional keywords. Tracklists use album IDs. Search links open in your browser.</p>
      <details className="optional"><summary>Optional Google API access{info.connected?' · Connected':''}</summary>
       <p>{!info.connected?'Only for direct access to private playlists or Drive through a Google Cloud project.':info.drive?'YouTube and Drive metadata connected.':'YouTube connected.'}</p>
       <div className="row controls"><button className="outline" onClick={()=>show('connect')}>{info.connected?'Reconnect':'Connect Google'}</button>

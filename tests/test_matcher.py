@@ -122,6 +122,7 @@ class MatcherTests(unittest.TestCase):
     def test_no_false_positive_for_artist_alone(self):
         row = compare("Incredible Ensemble - Dusk", "Incredible Ensemble - Dawn.mp3")
         self.assertEqual(row["status"], "missing")
+        self.assertEqual(compare("North - Live Forever", "North - Today.flac")["status"], "missing")
 
     def test_near_spelling_needs_review_and_numbered_sequels_stay_distinct(self):
         self.assertEqual(compare("North - Sunrise", "North - Sunrize.mp3")["status"], "review")
@@ -131,6 +132,33 @@ class MatcherTests(unittest.TestCase):
         row = compare("Interlude", *(f"{n} Band - Interlude.ogg" for n in range(20)))
         self.assertEqual(row["status"], "review")
         self.assertEqual(len(row["candidates"]), 5)
+
+    def test_flexible_matches_remain_review_only(self):
+        for title, name in [
+            ("North - Bright Lights", "North - Lights Bright.flac"),
+            ("North - Bright Lights", "lights north bright.mp3"),
+            ("North - ひかり", "North - Hikari.ogg"),
+            ("North - Hikari", "North - ひかり.ogg"),
+            ("North - アイドル (Idol)", "North - Idol.flac"),
+            ("North - Summer", "North - 夏 (Summer).m4a"),
+            ("North - Pier (TV Size)", "North - Pier.mp3"),
+            ("North - Pier | Blue Water OP 2", "North - Pier.mp3"),
+        ]:
+            with self.subTest(title=title, file=name):
+                self.assertEqual(compare(title, name)["status"], "review")
+
+    def test_supplied_alias_can_outrank_a_common_title(self):
+        files = [f"Band {i} - Song.mp3" for i in range(8)] + ["Other Name - Song.flac"]
+        result = compare("Song", *files, artist="Original", artistAliases=["Other Name"])
+        self.assertEqual(result["status"], "review")
+        self.assertEqual(result["candidates"][0]["name"], "Other Name - Song.flac")
+        self.assertEqual(len(result["candidates"]), 5)
+        self.assertEqual(compare("Pier", "North - Harbor.mp3", artist="North",
+                                 titleAliases=["Harbor"])["status"], "review")
+        row = compare("Song (Live)", "Other Name - Song.mp3", "Other Name - Song (Live).mp3",
+                      artist="Original", artistAliases=["Other Name"])
+        self.assertEqual(row["status"], "review")
+        self.assertEqual(row["candidates"][0]["name"], "Other Name - Song (Live).mp3")
 
     def test_empty_library_and_empty_playlist(self):
         self.assertEqual(match_tracks([], []), [])

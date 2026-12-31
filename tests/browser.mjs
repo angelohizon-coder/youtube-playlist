@@ -9,9 +9,11 @@ const base=path.resolve('.test-data')
 mkdirSync(base,{recursive:true})
 const dir=mkdtempSync(path.join(base,'desktop-'))
 const folder=path.join(dir,'Music')
-mkdirSync(path.join(folder,'Album'),{recursive:true})
+const disc=path.join(folder,'Library','Aki','Album','Disc 1')
+mkdirSync(disc,{recursive:true})
+mkdirSync(path.join(folder,'Empty'),{recursive:true})
 for(const name of ['Aki - Station.flac','Moonlit.ogg','Aki - Fern.mp3','Aki - Fern.wav']){
-  writeFileSync(path.join(folder,'Album',name),'')
+  writeFileSync(path.join(disc,name),'')
 }
 const port=path.join(dir,'port.txt')
 const exe=path.resolve('dist/Needle/Needle.exe')
@@ -34,6 +36,8 @@ try{
  const shot=async name=>{
     await page.screenshot({path:path.join(base,name+'.png'),fullPage:true})
     assert(await page.evaluate(()=>document.body.scrollWidth<=innerWidth),name+' has horizontal overflow')
+    assert(await page.locator('dialog[open]').evaluateAll(items=>items.every(el=>el.scrollWidth<=el.clientWidth+1)),
+      name+' has dialog overflow')
  }
  await page.goto(url)
  await page.locator('.primary:not(:disabled)').waitFor()
@@ -60,6 +64,10 @@ try{
  },html)
  await paste('<ytd-playlist-video-renderer><a id="thumbnail" href="/watch?v=abcdef12345">3:21</a><a id="video-title" href="https://www.youtube.com/watch?v=abcdef12345&list=PL1">Aki - Station</a></ytd-playlist-video-renderer><ytmusic-responsive-list-item-renderer><a href="https://music.youtube.com/watch?v=123456789ab">Moonlit</a><a href="/channel/UCexample">Aki</a></ytmusic-responsive-list-item-renderer>')
  assert.equal(await tracks.inputValue(),'Aki - Station\nAki - Moonlit')
+ await tracks.fill('')
+ await paste('<ytmusic-responsive-list-item-renderer><a href="/watch?v=abcdef12345">Station</a><a href="/channel/UCexample">Aki</a><a href="/browse/MPREb_123">Eastbound</a></ytmusic-responsive-list-item-renderer>')
+ assert.equal(await tracks.inputValue(),'Aki\tStation\tEastbound')
+ await tracks.fill('Aki - Station\nAki - Moonlit')
  await page.getByLabel('One filename per line').fill('Aki - Station.flac')
  await shot('offline')
  await click('Scan library')
@@ -85,27 +93,75 @@ try{
  assert.equal(await page.locator('.track a[href^="https://nyaa.si/"]').count(),3)
  await button('Find releases').first().click()
  const field=page.getByLabel('Search terms')
+ assert.equal(await field.inputValue(),'Kiri Club Slow Parade')
+ await click('Slow Parade')
+ assert.equal(await field.inputValue(),'Slow Parade')
  await field.fill('坂 & Sound')
  await page.getByLabel('Audio quality').selectOption('lossless')
- const href=new URL(await page.getByRole('link',{name:'Open search'}).getAttribute('href'))
+ const manual=page.locator('.manualLinks')
+ assert.equal(await manual.getByRole('link').count(),6)
+ const href=new URL(await manual.getByRole('link',{name:'Nyaa'}).getAttribute('href'))
  assert.equal(href.hostname,'nyaa.si')
  assert.equal(href.searchParams.get('q'),'坂 & Sound')
  assert.equal(href.searchParams.get('c'),'2_1')
- let failLookup=true
- await page.route('**/api/lookup',route=>{
-   assert.deepEqual(route.request().postDataJSON(),{query:'坂 & Sound',quality:'lossless'})
-   if(failLookup){
-     failLookup=false
+ for(const name of ['Google','VGMdb','Bandcamp']){
+   const link=new URL(await manual.getByRole('link',{name}).getAttribute('href'))
+   assert.equal(link.searchParams.get('q'),'坂 & Sound')
+ }
+ const lookups=[]
+ await page.route('**/api/discover',route=>{
+   const body=route.request().postDataJSON()
+   lookups.push(body)
+   if(lookups.length===1){
      return route.fulfill({status:400,json:{error:'Could not reach Nyaa. Check your connection or try again later.'}})
    }
-   return route.fulfill({json:[{title:'Synthetic release',size:'42 MiB',seeders:'2',date:'2026-01-01',url:'https://nyaa.si/view/123'}]})
+   const nyaa=body.source==='nyaa'
+   const links=nyaa?[{source:'nyaa',url:'https://nyaa.si/view/123'}]:[
+     {source:'itunes',url:'https://music.apple.com/us/album/345?i=123',albumId:'345'}]
+   return route.fulfill({json:{
+     searched:body.broaden?[body.query,'Kiri Club Album']: [body.query],variants:['Kiri Club Album'],
+     errors:nyaa?[]:['MusicBrainz timed out.'],
+     results:[{title:nyaa?'Synthetic release':body.track.title,artist:body.track.artist,
+       album:nyaa?'':'Album',date:'2026-01-01',level:nyaa?'possible':'strong',reason:'Synthetic reason',links}]
+   }})
  })
+ await page.route('**/api/tracklist',route=>{
+   assert.deepEqual(route.request().postDataJSON(),{source:'itunes',albumId:'345',country:'US'})
+   return route.fulfill({json:['Kiri Club — Slow Parade','Kiri Club — Others']})
+ })
+ await page.getByLabel('Search source').selectOption('nyaa')
  await click('Search Nyaa')
  await page.getByText(/Could not reach Nyaa/).waitFor()
- assert.equal(await page.getByRole('link',{name:'Open search'}).getAttribute('href'),href.href)
+ assert.equal(lookups[0].quality,'lossless')
+ assert.equal(lookups[0].query,'坂 & Sound')
+ assert.equal(await manual.getByRole('link',{name:'Nyaa'}).getAttribute('href'),href.href)
  await click('Search Nyaa')
  await page.getByText('Synthetic release').waitFor()
+ await page.getByLabel('Search source').selectOption('all')
+ await page.getByLabel('iTunes storefront').selectOption('US')
+ await click('Search all')
+ await page.getByText('MusicBrainz timed out.').waitFor()
+ await click('Broaden search')
+ await page.getByText('Searches (2)').click()
+ assert.equal(lookups.at(-1).broaden,true)
+ await click('Tracklist')
+ await page.getByText('Kiri Club — Slow Parade').waitFor()
+ await page.locator('dialog').evaluate(el=>el.scrollTop=el.scrollHeight)
  await shot('lookup')
+ await click('Close')
+ await page.getByLabel('Filter tracks').fill('parade kiri')
+ assert.equal(await page.locator('.track').count(),1)
+ await page.getByLabel('Filter tracks').fill('')
+ await click('Search missing tracks')
+ await page.locator('.batchTracks input').last().uncheck()
+ const before=lookups.length
+ await click('Start search')
+ await page.getByText(/Search complete/).waitFor()
+ assert.equal(lookups.length-before,2)
+ await click('Close')
+ assert.equal(await page.locator('.releaseCount').count(),2)
+ await button('Find releases').first().click()
+ await page.getByText('Strong match').waitFor()
  await click('Close')
  await click('Back to scanner')
  await click('Paste list')
@@ -114,11 +170,20 @@ try{
  await page.getByLabel('Music folder path').fill(folder)
  await click('Scan library')
  await page.getByText('Imported tracks').waitFor()
+ await page.getByText(/5 subfolders scanned/).waitFor()
+ await click('Find releases')
+ await page.getByText('Remember on this PC').click()
+ await field.fill('Aki Paper')
+ await page.getByLabel('Artist aliases',{exact:true}).fill('秋')
+ await click('Save search')
+ await page.getByText('Saved on this PC.',{exact:true}).waitFor()
+ await click('Close')
  const download=page.waitForEvent('download')
  await click('Export CSV')
  const file=await download
  const csv=readFileSync(await file.path(),'utf8')
  assert(csv.includes('Origami')&&csv.includes('nyaa.si')&&!csv.includes('Moonlit'))
+ assert(csv.includes('Aki Paper')&&csv.includes('musicbrainz.org')&&csv.includes('bandcamp.com'))
  await page.locator('.counts button').filter({hasText:'Review'}).click()
  await click('Compare files')
  await click('Confirm match')
@@ -140,6 +205,24 @@ try{
  await shot('narrow')
  await page.getByText('Imported tracks').click()
  await button('Find releases').waitFor()
+ await click('Find releases')
+ assert.equal(await field.inputValue(),'Aki Paper')
+ await page.getByText('Remember on this PC').click()
+ assert.equal(await page.getByLabel('Artist aliases',{exact:true}).inputValue(),'秋')
+ await shot('narrow-lookup')
+ await click('Forget search')
+ await page.getByText('Saved terms removed for this track.').waitFor()
+ assert.equal(await field.inputValue(),'Aki Origami')
+ await page.getByText('Remember on this PC').click()
+ await page.setViewportSize({width:320,height:720})
+ await click('Search all')
+ await page.getByText('Strong match').waitFor()
+ await page.waitForFunction(()=>{
+   const el=document.querySelector('.release')
+   return el&&el.getBoundingClientRect().top<el.closest('dialog').getBoundingClientRect().bottom-60
+ })
+ await shot('phone-lookup')
+ await click('Close')
  await click('Back to scanner')
  page.once('dialog',dialog=>dialog.accept())
  await click('Clear history')
@@ -150,7 +233,7 @@ try{
  await page.getByRole('dialog').getByRole('button',{name:'Quit Needle'}).click()
  await page.getByText('Needle has closed.').waitFor()
  assert.deepEqual(problems,[])
- console.log('Passed launcher, no-account defaults, copied YouTube rows, filename comparison, optional Google setup guard, sample, mocked listings, local folder, CSV, decisions, history, theme, responsive layouts and quit.')
+ console.log('Passed packaged launcher, clipboard albums, offline scans, optional Google setup guard, mocked multi-source search, failures, tracklists, batch, saved aliases, deep subfolders, CSV, decisions, history, responsive layouts and quit.')
 } catch(error) {
  if(page){
    console.error((await page.locator('body').innerText()).slice(0,1000))

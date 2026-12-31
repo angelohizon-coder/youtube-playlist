@@ -14,6 +14,8 @@ from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
+from media import EXTENSIONS, MediaFiles
+
 
 _AUTH = "https://accounts.google.com/o/oauth2/v2/auth"
 _TOKEN = "https://oauth2.googleapis.com/token"
@@ -22,8 +24,6 @@ _DRIVE = "https://www.googleapis.com/drive/v3/files"
 _PLAYLIST_SCOPE = "https://www.googleapis.com/auth/youtube.readonly"
 _DRIVE_SCOPE = "https://www.googleapis.com/auth/drive.metadata.readonly"
 _FOLDER = "application/vnd.google-apps.folder"
-_MEDIA = (".mp3", ".flac", ".wav", ".m4a", ".aac", ".ogg", ".opus", ".mp4", ".webm",
-          ".mkv", ".mov", ".wma", ".aiff", ".alac", ".m4v", ".ape", ".oga", ".mka")
 _ID = re.compile(r"[a-zA-Z0-9_-]{1,256}")
 
 
@@ -250,7 +250,7 @@ def playlist(token: str, url: str) -> list[dict]:
     return tracks
 
 
-def drive_files(token: str, folder: str) -> list[dict]:
+def drive_files(token: str, folder: str) -> MediaFiles:
     """Walk real folders in batches, keeping shortcuts outside the selected tree."""
     root = _request(_DRIVE + "/" + _source_id(folder, drive=True), token=token, params={
         "supportsAllDrives": "true", "fields": "id,name,mimeType,trashed,driveId",
@@ -262,7 +262,7 @@ def drive_files(token: str, folder: str) -> list[dict]:
         corpus = {"corpora": "drive", "driveId": root["driveId"], "includeItemsFromAllDrives": "true"}
     pending = deque([(root["id"], root["name"])])
     seen = {root["id"]}
-    files = []
+    files = MediaFiles()
     while pending:
         batch = dict(pending.popleft() for _ in range(min(30, len(pending))))
         parents = " or ".join(f"'{key}' in parents" for key in batch)
@@ -271,6 +271,7 @@ def drive_files(token: str, folder: str) -> list[dict]:
             supportsAllDrives="true", spaces="drive", pageSize=1000,
             fields="nextPageToken,incompleteSearch,files(id,name,mimeType,parents,trashed)",
         )
+        files.subfolder_count += len(batch) - int(root["id"] in batch)
         for item in children:
             file_id = item["id"]
             if item.get("trashed") or file_id in seen:
@@ -284,7 +285,7 @@ def drive_files(token: str, folder: str) -> list[dict]:
             if mime == _FOLDER:
                 pending.append((file_id, path))
             elif not mime.startswith("application/vnd.google-apps.") and (
-                    mime.startswith(("audio/", "video/")) or name.lower().endswith(_MEDIA)):
+                    mime.startswith(("audio/", "video/")) or name.lower().endswith(EXTENSIONS)):
                 files.append({"id": file_id, "name": name, "path": path,
                               "url": f"https://drive.google.com/file/d/{file_id}/view"})
     return files

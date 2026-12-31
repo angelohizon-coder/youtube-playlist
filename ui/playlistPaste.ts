@@ -9,16 +9,20 @@ function youtubeLink(link:Element) {
   } catch { /* Ignore malformed clipboard links. */ }
 }
 
-function musicArtist(row:Element) {
+function musicMetadata(row:Element) {
   const names = []
+  let album = ''
   for (const link of row.querySelectorAll('a[href]')) {
     const url = youtubeLink(link)
-    if (url && /^\/(?:channel\/|browse\/UC|@)/.test(url.pathname) && text(link)) names.push(text(link))
+    if (!url || !text(link)) continue
+    if (/^\/(?:channel\/|browse\/UC|@)/.test(url.pathname)) names.push(text(link))
+    if (/^\/browse\/MPRE/.test(url.pathname) ||
+        (url.pathname === '/playlist' && url.searchParams.get('list')?.startsWith('OLAK5uy_'))) album = text(link)
   }
-  return [...new Set(names)].join(', ')
+  return {artist:[...new Set(names)].join(', '),album}
 }
 
-/** Use only the pasted titles. The inert template never enters the live document. */
+/** Extract visible track metadata. The inert template never enters the live document. */
 export function copiedPlaylist(html:string):string[] {
   if (!html || html.length > 10_000_000) return []
   const template = document.createElement('template')
@@ -38,7 +42,11 @@ export function copiedPlaylist(html:string):string[] {
     if (row && seen.has(row)) continue
     if (row) seen.add(row)
     const music = url.hostname === 'music.youtube.com' || row?.localName.startsWith('ytmusic-')
-    const artist = music && row ? musicArtist(row) : ''
+    const {artist,album} = music && row ? musicMetadata(row) : {artist:'',album:''}
+    if (artist && album) {
+      tracks.push([artist,title,album].join('\t'))
+      continue
+    }
     tracks.push(artist && !title.startsWith(artist + ' - ') ? artist + ' - ' + title : title)
   }
   return tracks

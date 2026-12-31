@@ -1,36 +1,73 @@
 export type Status = 'found'|'missing'|'review'|'duplicate'|'unavailable'
-export type Song = {
+export const providers={musicbrainz:'MusicBrainz',itunes:'iTunes',nyaa:'Nyaa'}
+export type Provider = keyof typeof providers
+export type SearchOptions = {
+  source:'all'|Provider; quality:'any'|'lossless'|'lossy'; country:'JP'|'US'
+}
+export type ReleaseLink = {source:Provider; url:string; albumId?:string}
+export type Release = {
+  title:string; artist:string; album:string; date:string; level:'strong'|'possible'|'weak'; reason:string
+  links:ReleaseLink[]; size?:string; seeders?:string
+}
+export type Discovery = {results:Release[]; errors:string[]; variants:string[]; searched:string[]}
+export type SearchSnapshot = {options:SearchOptions; response:Discovery}
+export type Keywords = {
+  query:string; variants?:string[]; searchArtist?:string; aliases?:string[]; remembered?:string
+}
+export type Song = Keywords & {
   title:string; artist:string; channel:string; videoId:string; status:Status; reason:string
-  key:string; query:string; search:string; manual?:boolean
+  key:string; search:string; album?:string; manual?:boolean; discovery?:SearchSnapshot
   candidates:{id:string;name:string;path:string;url:string}[]
 }
-export type Report = { id:number; name:string; created:number; demo:boolean; fileCount:number; rows:Song[] }
+export type Report = { id:number; name:string; created:number; demo:boolean; fileCount:number; subfolderCount?:number; rows:Song[] }
 export type ScanForm = { source:'public'|'youtube'|'text'; library:'drive'|'local'|'names'; name:string; link:string; folder:string; filenames:string; text:string }
 export type Info = {connected:boolean; drive:boolean; dark:boolean; history:{id:number; name:string; total:number; missing:number; created:number}[]; form:Partial<ScanForm>}
-export type Listing = {title:string;url:string;size:string;date:string;seeders:string}
 export const labels:Record<Status,string> = {missing:'Missing', found:'Found', review:'Review', duplicate:'Duplicates', unavailable:'Unavailable'}
 export const external = {target:'_blank',rel:'noreferrer noopener'}
 const secret = location.hash.slice(1) || sessionStorage.getItem('key') || ''
 sessionStorage.setItem('key',secret)
 history.replaceState(null,'',location.pathname)
-export async function request<T>(action:string,body:object={}):Promise<T>{
+export async function request<T>(action:string,body:object={},signal?:AbortSignal):Promise<T>{
   let response:Response
   try{
-    response=await fetch('/api/'+action,{method:'POST',headers:{'Content-Type':'application/json','X-Needle':secret},body:JSON.stringify(body)})
+    response=await fetch('/api/'+action,{method:'POST',headers:{'Content-Type':'application/json','X-Needle':secret},body:JSON.stringify(body),signal})
   }catch{throw new Error('The app has stopped. Double-click Needle.exe to reopen it.')}
   const data=await response.json()
   if(!response.ok)throw new Error(data.error||'Could not complete that request.')
   return data
+}
+export const initialOptions:SearchOptions={source:'all',country:'JP',quality:'any'}
+export function trackInfo(s:Song){
+  return {title:s.title,artist:s.artist,album:s.album||'',channel:s.channel}
+}
+export function discover(s:Song,query:string,options:SearchOptions,broaden:boolean,aliases:string[],signal?:AbortSignal){
+  return request<Discovery>('discover',{query:query.trim(),...options,broaden,track:{...trackInfo(s),aliases}},signal)
+}
+export function searchLinks(query:string,options=initialOptions){
+  const q=query.trim()
+  const category={lossless:'2_1',lossy:'2_2',any:'2_0'}[options.quality]
+  return {
+    Nyaa:'https://nyaa.si/?'+new URLSearchParams({f:'0',c:category,q}),
+    VGMdb:'https://vgmdb.net/search?'+new URLSearchParams({q}),
+    Bandcamp:'https://bandcamp.com/search?'+new URLSearchParams({q}),
+    Google:'https://www.google.com/search?'+new URLSearchParams({q}),
+    MusicBrainz:'https://musicbrainz.org/search?'+new URLSearchParams({query:q,type:'recording'}),
+    iTunes:'https://music.apple.com/'+options.country.toLowerCase()+'/search?'+new URLSearchParams({term:q})
+  }
 }
 export function exportCSV(report:Report, rows:Song[]){
   const quote=(value:string)=>{
     const safe=/^[\s=+@-]/.test(value)?"'"+value:value
     return '"'+safe.replaceAll('"','""')+'"'
   }
-  const data=[['Title','Artist or channel','Status','Reason','Files','YouTube','Nyaa search'],...rows.map(s=>[
-    s.title,s.artist||s.channel,labels[s.status],s.reason,s.status==='missing'?'':s.candidates.map(c=>c.path).join(' | '),
-    s.videoId?'https://www.youtube.com/watch?v='+encodeURIComponent(s.videoId):'',s.status==='missing'?s.search:''
-  ])].map(r=>r.map(quote).join(',')).join('\r\n')
+  const links=Object.keys(searchLinks('')).map(name=>name+' search')
+  const data=[['Title','Artist or channel','Album','Status','Reason','Files','YouTube','Search terms',...links],...rows.map(s=>{
+    const query=s.status==='missing'?s.query:''
+    return [s.title,s.artist||s.channel,s.album||'',labels[s.status],s.reason,
+      s.status==='missing'?'':s.candidates.map(c=>c.path).join(' | '),
+      s.videoId?'https://www.youtube.com/watch?v='+encodeURIComponent(s.videoId):'',query,
+      ...(query?Object.values(searchLinks(query)):links.map(()=>''))]
+  })].map(r=>r.map(quote).join(',')).join('\r\n')
   const url=URL.createObjectURL(new Blob(['\uFEFF'+data],{type:'text/csv;charset=utf-8'}))
   const a=document.createElement('a')
   a.href=url

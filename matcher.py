@@ -3,24 +3,13 @@
 from collections import Counter, defaultdict
 from difflib import SequenceMatcher
 import re
-import unicodedata
+
+import keywords
+from media import EXTENSIONS
 
 
-_EXTENSION = re.compile(
-    r"\.(?:mp[234a]|m4[av]|flac|wav|aac|ogg|oga|opus|aiff?|alac|ape|wma|webm|mk[av]|mov|avi|wmv)$",
-    re.I,
-)
 _TRACK_NO = re.compile(r"^\s*(?:\d{1,3}\s*[-.)]\s+|0\d\s+)")
 _SEPARATOR = re.compile(r"\s+[-/]\s+|[|–—「『]")
-_NOISE = re.compile(
-    r"(?:^|[\s(\[【-])(?:official\s*(?:music\s*)?(?:audio|video|mv|lyrics?(?:\s*video)?)"
-    r"|lyrics?(?:\s*video)?|music\s*video|mv|hd|4k|1080p|720p|公式mv)[)\]】\s]*$"
-)
-_EDITION = re.compile(
-    r"[\s(\[【-]+(?:feat\b|live\b|cover\b|acoustic\b|instrumental\b|karaoke\b|remaster"
-    r"|remix\b|radio edit\b|sped up\b|slowed\b|unplugged\b|nightcore\b|tv size\b|ライブ)"
-    r"|\s*[(\[【][^)\]】]*(?:version|remix|edit)[)\]】]"
-)
 # IDs are case-sensitive. Look for the standalone ID, including yt-dlp's -ID suffix.
 _ID = re.compile(r"(?<![A-Za-z0-9_])([A-Za-z0-9_-]{11})(?![A-Za-z0-9_-])")
 _BRACKETED_ID = re.compile(r"\s*[\[(][A-Za-z0-9_-]{11}[\])]\s*$")
@@ -28,15 +17,9 @@ _REVIEW_LIMIT = 5
 
 
 def _clean(text):
-    value = unicodedata.normalize("NFKC", text).casefold().replace("_", " ").strip()
+    value = keywords.clean_label(text).casefold()
     value = _TRACK_NO.sub("", value)
-    value = re.sub(r"\b(?:ft|featuring)\b", "feat", value)
-    # Strip display labels in layers, keeping the actual title and any edition.
-    while stripped := _NOISE.sub("", value).strip():
-        if stripped == value:
-            break
-        value = stripped
-    return value
+    return re.sub(r"\b(?:ft|featuring)\b", "feat", value)
 
 
 def _key(text):
@@ -47,22 +30,30 @@ def _split(label):
     parts = _SEPARATOR.split(label, maxsplit=1)
     if len(parts) == 1 and label.count("-") + label.count("/") == 1:
         parts = re.split("[-/]", label)
-    if len(parts) == 2 and all(_key(part) for part in parts) and not _EDITION.match(" " + parts[1]):
+    if len(parts) == 2 and all(_key(part) for part in parts) and not keywords.is_edition(parts[1]):
         return parts
     return [label]
 
 
-def _hints(labels):
-    """An edition or featured artist may be absent. Use that only for review."""
+def _word_keys(labels):
     hints = set()
-    for label in labels:
-        for value in (label, _EDITION.split(label, maxsplit=1)[0]):
-            key = _key(value)
-            if key:
-                hints.add(key)
-                if not key.isascii():
-                    hints.add(_key(unicodedata.normalize("NFKD", key)))
+    for label in set(labels):
+        for spelling in {label, keywords.romanize(label)}:
+            words = keywords.normalize(spelling).split()
+            if words:
+                hints.add("".join(words))
+                if len(words) > 1:
+                    hints.add(" ".join(sorted(words)))
     return sorted(hints)
+
+
+def _hints(labels):
+    """These keys are intentionally weaker than exact filename evidence."""
+    forms = set(labels)
+    for label in set(labels):
+        base, _ = keywords.split_edition(label)
+        forms.update((base, *keywords.alternate_titles(base)))
+    return _word_keys(forms)
 
 
 def _trigrams(value):
@@ -86,7 +77,8 @@ class _Library:
             seen.add(identity)
             index = len(self.files)
             self.files.append(file)
-            stem = _EXTENSION.sub("", file["name"])
+            name = file["name"]
+            stem = name.rsplit(".", 1)[0] if name.lower().endswith(EXTENSIONS) else name
             for video_id in video_ids.intersection(_ID.findall(stem)):
                 self.by_id[video_id].append(index)
             label = _clean(stem)
@@ -100,11 +92,16 @@ class _Library:
             if plain != stem:
                 plain = _clean(plain)
                 labels.extend([plain, *_split(plain)])
+            if "【" in label or "「" in label or "『" in label:
+                labels.append(keywords.describe({"title": label})["title"])
             hints = _hints(labels)
-            self.hints.append(hints)
+            compact = [hint for hint in hints if " " not in hint]
+            self.hints.append(compact)
             grams = set()
             for hint in hints:
-                self.partial[hint].append(index)
+                if len(self.partial[hint]) < _REVIEW_LIMIT:
+                    self.partial[hint].append(index)
+            for hint in compact:
                 grams.update(_trigrams(hint))
             for gram in grams:
                 self.grams[gram].append(index)
@@ -180,15 +177,26 @@ class _Library:
 
         # Never promote weak evidence (another artist, alternate edition,
         # missing artist or spelling difference) to a confirmed match.
+        song = keywords.describe(track)
+        titles.extend([_clean(song["title"]), *map(_clean, track.get("titleAliases", ())[:3])])
         hints = _hints(titles)
-        possible = set(names[:_REVIEW_LIMIT])
-        possible.update(self.full.get(full, ())[:_REVIEW_LIMIT])
+        possible = {i: 0 for i in names[:_REVIEW_LIMIT]}
+        possible.update({i: 0 for i in self.full.get(full, ())[:_REVIEW_LIMIT]})
         for key in hints:
-            possible.update(self.partial.get(key, ())[:_REVIEW_LIMIT])
+            for index in self.partial.get(key, ()):
+                possible[index] = 1
+        # Query artist + title separately so an alias can still win over many
+        # unrelated files with a common title. Each posting list is bounded.
+        artists = {song["artist"], *track.get("artistAliases", ())[:8]}
+        pairs = [f"{_clean(name)} {title}" for name in artists if name
+                 for title in titles if title]
+        for key in _word_keys(pairs):
+            for index in self.partial.get(key, ()):
+                possible[index] = 2
         if possible:
             return result("review", "Check the artist and recording version.",
-                          sorted(possible)[:_REVIEW_LIMIT])
-        if similar := self.similar(hints):
+                          sorted(possible, key=lambda i: (-possible[i], i))[:_REVIEW_LIMIT])
+        if similar := self.similar([hint for hint in hints if " " not in hint]):
             return result("review", "The title has a similar spelling.", similar)
         return result("missing", "No matching filename in the scanned folders.")
 

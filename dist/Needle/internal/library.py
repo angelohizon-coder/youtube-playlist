@@ -12,10 +12,13 @@ from contextlib import closing
 from ctypes import wintypes
 from pathlib import Path
 
+import discovery
 import google_api
+import keywords
 import matcher
 import public_playlist
 import releases
+from media import EXTENSIONS, MediaFiles
 
 
 class _Blob(ctypes.Structure):
@@ -45,16 +48,24 @@ def local_files(folder):
     root = Path(folder)
     if not root.is_absolute() or root.drive.startswith("\\\\") or not root.is_dir():
         raise ValueError("Choose a local music folder available on this PC.")
-    files = []
+    files = MediaFiles()
 
     def on_error(error):
-        raise ValueError("A folder could not be read. Check access or choose a smaller folder.")
+        where = getattr(error, "filename", None) or root
+        raise ValueError(f"Could not read {where}. Check folder access and scan again. No partial report was saved.")
 
     for base, dirs, names in os.walk(root, onerror=on_error):
-        dirs[:] = [d for d in dirs if not os.path.isjunction(os.path.join(base, d))]
+        if Path(base) != root:
+            files.subfolder_count += 1
+        # Traverse all real branches, including hidden and empty directories.
+        # A redirect could leave the selected tree or point back to an ancestor.
+        dirs[:] = sorted(d for d in dirs if not os.path.isjunction(os.path.join(base, d))
+                         and not os.path.islink(os.path.join(base, d)))
         for name in sorted(names):
-            if name.lower().endswith(google_api._MEDIA):
+            if name.lower().endswith(EXTENSIONS):
                 path = str(Path(base) / name)
+                if os.path.islink(path):
+                    continue
                 files.append(dict(id=digest(path.casefold()), name=name, path=path, url=""))
     return files
 
@@ -67,7 +78,7 @@ def listed_files(raw):
         if not path:
             continue
         name = path.replace("\\", "/").rsplit("/", 1)[-1]
-        if (not name.lower().endswith(google_api._MEDIA) or '://' in path
+        if (not name.lower().endswith(EXTENSIONS) or '://' in path
                 or '\t' in path or len(path) > 4096 or len(files) >= 100000):
             raise ValueError(f"Check filename on line {number}. Paste one media filename per line, "
                              "including the extension, or choose a folder.")
@@ -83,7 +94,8 @@ def parse_list(raw):
     first = raw.splitlines()[0]
     delim = '\t' if '\t' in first else ','
     aliases = {'track': 'title', 'song': 'title', 'track name': 'title', 'song title': 'title',
-               'artist name': 'artist', 'artists': 'artist', 'video title': 'title'}
+               'artist name': 'artist', 'artists': 'artist', 'video title': 'title',
+               'album name': 'album', 'release': 'album'}
     fields = [x.strip().lower() for x in next(csv.reader([first], delimiter=delim))]
     fields = [aliases.get(x, x) for x in fields]
     items = []
@@ -97,27 +109,24 @@ def parse_list(raw):
             title = values.get('title', '').strip()
             if not title:
                 raise ValueError(f"Missing a title on row {reader.line_num}. Check the CSV columns.")
-            items.append((values.get('artist', '').strip(), title))
+            items.append((values.get('artist', '').strip(), title, values.get('album', '').strip()))
     else:
         for line in raw.splitlines():
             if not line.strip():
                 continue
             if re.match(r"(?:https?://|(?:www\.|music\.)?youtube\.com/|youtu\.be/)", line.strip(), re.I):
                 raise ValueError("For a playlist URL, choose YouTube link. Paste list needs track names.")
-            parts = re.split(r"\s*[\t]\s*|\s+[-–—]\s+", line.strip(), maxsplit=1)
-            items.append((parts[0] if len(parts) == 2 else "", parts[-1]))
-    if not items or len(items) > 10000 or any(not t or len(t) + len(a) > 512 for a, t in items):
+            parts = [field.strip() for field in line.split("\t")]
+            if len(parts) == 3:
+                items.append(tuple(parts))  # YouTube Music clipboard row with album
+            else:
+                parts = re.split(r"\s*\t\s*|\s+[-–—]\s+", line.strip(), maxsplit=1)
+                items.append((parts[0] if len(parts) == 2 else "", parts[-1], ""))
+    if not items or len(items) > 10000 or any(not t or len(t) + len(a) + len(b) > 512 for a, t, b in items):
         raise ValueError("Use 1–10,000 tracks with up to 512 characters per row.")
-    return [dict(artist=a, title=t, channel="", videoId="", unavailable=False) for a, t in items]
-
-
-def query_for(track):
-    title = re.sub(r"\s*[(\[]?(?:official\s+(?:music\s+)?(?:video|audio|mv)|lyrics?(?: video)?|mv)[)\]]?\s*$",
-                   "", track['title'], flags=re.I).strip() or track['title']
-    artist = track['artist'].strip()
-    if artist and artist.casefold() not in title.casefold():
-        title = artist + ' ' + title
-    return title[:512]
+    # Keep legacy track identities stable for scans without album metadata.
+    return [dict(artist=a, title=t, channel="", videoId="", unavailable=False,
+                 **({"album": b} if b else {})) for a, t, b in items]
 
 
 def sample():
@@ -140,6 +149,26 @@ Deleted video""")
     return tracks, [dict(id=digest(n), path="Sample library/" + n, name=n, url="") for n in names]
 
 
+def _preference_keys(track, description):
+    # Scope tracks with no identified artist to their uploader. Never learn an
+    # artist alias from a shared channel such as a record label.
+    artist = description['artist'].casefold()
+    source = artist or track.get('channel', '').casefold()
+    return (digest("artist", artist) if artist else "",
+            digest("song", source, description["title"].casefold()))
+
+
+def _search_fields(track, preferences):
+    meta = keywords.describe(track)
+    artist_key, track_key = _preference_keys(track, meta)
+    aliases = preferences.get(artist_key, [])
+    saved = preferences.get(track_key, "")
+    variants = keywords.describe(track, aliases)["variants"] if aliases else meta["variants"]
+    query = saved or (variants[0] if variants else track["title"][:512].strip())
+    return dict(query=query, searchArtist=meta["artist"], aliases=aliases, remembered=saved,
+                variants=variants, search=releases.search_url(query) if query else "")
+
+
 class Library:
     def __init__(self, home):
         home.mkdir(exist_ok=True, parents=True)
@@ -150,6 +179,7 @@ class Library:
             CREATE TABLE IF NOT EXISTS reports (id INTEGER PRIMARY KEY AUTOINCREMENT,
                 created INTEGER, name TEXT, summary TEXT, payload TEXT);
             CREATE TABLE IF NOT EXISTS decisions (key TEXT PRIMARY KEY, pick TEXT);
+            CREATE TABLE IF NOT EXISTS searches (key TEXT PRIMARY KEY, value TEXT NOT NULL);
             """)
         self.prune()
 
@@ -198,6 +228,8 @@ class Library:
     def _clear_reports(db):
         db.execute("DELETE FROM reports")
         db.execute("DELETE FROM decisions")
+        db.execute("DELETE FROM searches")
+        discovery.clear_cache()
         db.execute("DELETE FROM settings WHERE key='form'")
 
     def clear(self, disconnect):
@@ -218,6 +250,28 @@ class Library:
     def token(self):
         auth = self.auth()
         return google_api.access_token(auth['client'], auth['refresh'])
+
+    def preferences(self):
+        with closing(self.db()) as db:
+            return {k: json.loads(v) for k, v in db.execute("SELECT key,value FROM searches")}
+
+    def remember(self, body):
+        track = discovery.track_info(body.get("track"))
+        aliases = discovery.artist_aliases(body.get("aliases", []))
+        query = discovery.terms(body.get("query"), allow_empty=True)
+        artist_key, track_key = _preference_keys(track, keywords.describe(track))
+        if aliases and not artist_key:
+            raise ValueError("Identify an artist before saving aliases.")
+        with closing(self.db()) as db, db:
+            db.execute("BEGIN")
+            for key, value in ((artist_key, aliases), (track_key, query)):
+                if not key:
+                    continue
+                if value:
+                    db.execute("INSERT OR REPLACE INTO searches VALUES (?,?)", (key, json.dumps(value)))
+                else:
+                    db.execute("DELETE FROM searches WHERE key=?", (key,))
+        return _search_fields(track, {artist_key: aliases, track_key: query})
 
     def scan(self, form, demo=False):
         if demo:
@@ -258,17 +312,21 @@ class Library:
             form = dict(name=name, source=source, library=location, folder=folder, filenames=filenames,
                         text="" if linked else form.get("text", ""),
                         link=form.get("link", "").strip() if linked else "")
-        matches = matcher.match_tracks(tracks, files)
+        preferences = {} if demo else self.preferences()
+        searches = [_search_fields(track, preferences) for track in tracks]
+        # Keep saved aliases separate from the original track and decision keys.
+        matches = matcher.match_tracks(
+            (dict(track, artistAliases=search["aliases"]) for track, search in zip(tracks, searches)), files)
         rows = []
         for track, match in zip(tracks, matches, strict=True):
-            query = query_for(track)
             key = digest(form.get('library'), form.get('folder'), track,
                          sorted(x['id'] for x in match['candidates']))
-            rows.append(dict(**track, **match, key=key, query=query,
-                             search=releases.search_url(query) if query else ""))
+            rows.append(dict(**track, **match, key=key))
         info = dict(name=name, created=int(time.time()), fileCount=len(files), demo=demo, rows=rows)
+        if isinstance(files, MediaFiles):
+            info["subfolderCount"] = files.subfolder_count
         if demo:
-            return self.apply(info, {})
+            return self.with_searches(info, searches)
         with closing(self.db()) as db:
             result = self.apply(info, dict(db.execute("SELECT key,pick FROM decisions")))
             cursor = db.execute("INSERT INTO reports(created,name,summary,payload) VALUES (?,?,?,?)",
@@ -276,7 +334,13 @@ class Library:
             result["id"] = cursor.lastrowid
         self.set("form", json.dumps(form))
         self.prune()
-        return result
+        return self.with_searches(result, searches)
+
+    @staticmethod
+    def with_searches(report, searches):
+        for row, fields in zip(report["rows"], searches, strict=True):
+            row.update(fields)
+        return report
 
     @staticmethod
     def summary(report):
@@ -322,4 +386,5 @@ class Library:
             result = self.apply(report, choices)
             result['id'] = report_id
             db.execute("UPDATE reports SET summary=? WHERE id=?", (self.summary(result), report_id))
-            return result
+        preferences = self.preferences()
+        return self.with_searches(result, (_search_fields(row, preferences) for row in result["rows"]))
