@@ -40,6 +40,59 @@ class LibraryTests(Workspace):
         super().setUp()
         self.lib = library.Library(self.home / "settings")
 
+    def test_empty_folder_is_valid_only_for_a_completed_batch_scan(self):
+        with self.assertRaisesRegex(ValueError, "No supported"):
+            self.lib.scan(self.form)
+        report = self.lib.scan(dict(self.form, batch=True))
+        self.assertEqual([row["status"] for row in report["rows"]], ["missing", "missing"])
+        self.assertEqual(report["fileCount"], 0)
+        with self.assertRaises(ValueError):
+            self.lib.scan(dict(self.form, batch=True, folder=str(self.home / "absent")))
+        self.lib.set("drive", True)
+        cloud = dict(self.form, batch=True, library="drive", folder="")
+        with patch.object(self.lib, "token", return_value="test"), patch.object(library.google_api, "drive_files") as drive:
+            drive.return_value = library.MediaFiles()
+            result = self.lib.scan(cloud)
+            self.assertEqual(result["driveFolder"], "")
+            drive.side_effect = ValueError("incomplete")
+            with self.assertRaisesRegex(ValueError, "incomplete"):
+                self.lib.scan(cloud)
+        self.assertEqual(len(self.lib.info()["history"]), 2)
+
+    def test_batch_source_is_not_a_local_export_and_refresh_invalidates_snapshot(self):
+        report = self.lib.scan(dict(self.form, batch=True))
+        key = report["id"]
+        self.assertEqual(self.lib.batch_row(key, 0)[0]["status"], "missing")
+        copy = self.home / "Other.flac"
+        copy.touch()
+        self.lib.record_copy(key, 0, copy)
+        display = self.lib.report(key)["rows"][0]
+        self.assertEqual((display["status"], display["scanStatus"]), ("found", "missing"))
+        self.assertEqual(self.lib.batch_row(key, 0)[0]["status"], "missing")
+        (self.music / "North - Harbor.mp3").touch()
+        self.lib.refresh(key)
+        updated, is_drive = self.lib.batch_row(key, 0)
+        self.assertFalse(is_drive)
+        self.assertEqual(updated["candidates"][0]["name"], "North - Harbor.mp3")
+        self.lib.clear(False)
+        with self.assertRaises(ValueError):
+            self.lib.batch_row(key, 0)
+
+    def test_drive_download_access_requires_explicit_consent_and_clears_on_reconnect(self):
+        config = json.dumps({"installed": {"client_id":"123-test.apps.googleusercontent.com","client_secret":"example"}})
+        with patch.object(library.google_api, "authorize", return_value="test") as authorize, \
+                patch.object(library, "protect", return_value=b"test"):
+            with self.assertRaises(ValueError):
+                self.lib.connect(config, False, downloads=True)
+            authorize.assert_not_called()
+            self.assertTrue(self.lib.connect(config, True, downloads=True)["downloads"])
+            self.assertEqual(authorize.call_args.kwargs, {"downloads": True})
+            self.assertFalse(self.lib.connect(config, True)["downloads"])
+            self.assertEqual(authorize.call_args.kwargs, {"downloads": False})
+            self.lib.connect(config, True, downloads=True)
+            self.assertFalse(self.lib.clear(True)["downloads"])
+            self.assertIsNone(self.lib.setting("downloads"))
+
     def test_plain_text_tab_and_csv_inputs(self):
         for text in ("青空 — 星屑, Vol. 2\nNorth\tHarbor",
                      '\ufeffArtist Name,Track Name\n青空,"星屑, Vol. 2"\nNorth,Harbor',

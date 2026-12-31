@@ -1,0 +1,67 @@
+.workspace:has(.convertModes){padding-top:clamp(16px,3.8vh,40px)}
+.convertModes.toggle{margin:0 auto 18px;max-width:330px;background:var(--line);padding:3px}
+.convertModes.toggle button{min-height:36px;gap:6px;color:var(--ink)}
+.batchQueue{max-width:920px;margin:26px auto}
+.batchHead{margin:16px 0 22px}
+.batchHead h1{font-size:36px;margin-bottom:10px}
+.batchTools{padding:20px 24px}
+.batchTools label{display:flex;align-items:center;gap:10px;margin:0}
+.batchTools .controls{gap:10px 16px}
+.batchQueue select{width:auto;min-height:41px;padding:8px 12px}
+.batchList select{min-width:145px}
+.batchTools .primary{margin-left:auto;min-height:43px}
+.batchTools .hint,.batchTools .notice,.batchTrack,.batchStatus{overflow-wrap:anywhere}
+.batchTools>.hint{margin-top:10px}
+.batchSource{display:flex;justify-content:space-between;align-items:center;gap:8px 14px;flex-wrap:wrap;margin-top:12px}
+.batchSource .hint{flex:1 1 280px}
+.batchQueue .text:not(:disabled){color:var(--hot)}
+.batchQueue>.text:not(:disabled){color:var(--dim)}
+.batchProgress,.batchStatus:not(:empty){padding-top:14px;border-top:1px solid var(--line);margin-top:12px;font-size:14px}
+.batchProgress progress{accent-color:var(--accent);width:100%;height:10px;margin:8px 0}
+.batchProgress b{margin-right:auto}
+.batchStatus{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap}
+.batchList{margin-top:18px;scroll-margin-top:12px}
+.batchList>.controls{padding:17px 24px;gap:10px 18px}
+.batchList .field{flex:1 1 210px}
+.batchList .field input[type=search]{min-height:41px;padding-block:8px}
+.batchRow{display:grid;grid-template-columns:18px minmax(0,1fr) auto;gap:14px;align-items:center;padding:16px 24px;border-top:1px solid var(--line)}
+.batchRow input[type=checkbox]{width:17px;height:17px;accent-color:var(--accent);margin:0;cursor:pointer}
+.batchRow input:disabled{cursor:default}
+.batchRow:has(:checked){background:var(--wash)}
+.batchTrack{display:grid;gap:3px;line-height:1.4}
+.batchTrack span,.batchTrack small{color:var(--dim);font-size:13px}
+.batchTrack .savedPath,.batchTrack [role=alert]{color:var(--hot)}
+.savedPath .lucide{width:14px;height:14px;vertical-align:middle;margin-right:5px}
+.batchButtons{display:flex;gap:16px;align-items:center;flex-wrap:wrap}
+.batchButtons .outline,.batchButtons a{font-size:13px;min-height:36px}
+.batchButtons a{color:var(--dim)}
+.batchList .pages{border-top:1px solid var(--line);justify-content:space-between;font-size:13px}
+@media(max-width:850px){
+ .batchTools .primary{flex:1}
+ .batchHead h1{font-size:31px}
+ .batchTools,.batchList>.controls,.batchRow{padding:16px}
+}
+@media(max-width:680px){
+ .convertModes.toggle{margin-bottom:12px}
+ .batchQueue{margin-top:16px}
+ .batchHead{margin:10px 0 16px}
+ .batchTools .controls>*:not(.lucide){flex:auto}
+ .batchTools label{width:100%;justify-content:space-between;flex-wrap:wrap}
+ .batchTools select{flex:1}
+ .batchSource{margin-top:14px}
+ .batchList .controls select{flex:1 0 145px}
+ .batchRow{grid-template-columns:18px minmax(0,1fr);gap:8px 12px}
+ .batchRow input{align-self:start}
+ .batchButtons{grid-column:2;justify-content:flex-end;gap:10px}
+ .batchButtons .outline{padding:0 10px}
+ .batchList>.controls{gap:8px 16px;justify-content:space-between}
+ .batchProgress .controls{flex-wrap:wrap}
+ .batchProgress .controls b{min-width:65%}
+}
+@media(max-width:380px){
+ .batchTools,.batchList>.controls,.batchRow{padding:14px}
+ .batchTools select{padding:7px 3px}
+ .batchHead h1{font-size:28px}
+ .batchHead p{font-size:14px}
+ .batchButtons .outline{font-size:12px}
+}

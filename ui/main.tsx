@@ -7,12 +7,15 @@ import {copiedPlaylist} from './playlistPaste'
 import {droppedFiles} from './drop'
 import {Results,TrackDetails} from './results'
 import {Convert} from './convert'
+import {Batch} from './batch'
 import './style.css'
 import './simple.css'
+import './batch.css'
 
 type Dialog = 'connect'|'settings'|'list'|'song'|'quit'|null
 const initial:ScanForm={source:'text',library:'local',link:'',text:'',folder:'',filenames:'',name:''}
-const start:Info={connected:false,drive:false,dark:false,history:[],form:{}}
+const start:Info={connected:false,drive:false,downloads:false,dark:false,history:[],form:{}}
+type View='convert'|'batch'|'scan'
 const fmt=(time:number)=>new Date(time*1000).toLocaleString(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})
 
 function Modal({title,children,close,locked}:{title:string;children:ReactNode;close:()=>void;locked:boolean}){
@@ -28,7 +31,8 @@ function Modal({title,children,close,locked}:{title:string;children:ReactNode;cl
 }
 
 function App(){
- const [view,setView]=useState<'convert'|'scan'>(()=>sessionStorage.getItem('task')==='scan'?'scan':'convert')
+ const [view,setView]=useState<View>(()=>sessionStorage.getItem('task')==='scan'?'scan':'convert')
+ const batch=view==='batch'
  const [trackLink,setTrackLink]=useState({url:'',revision:0})
  const [info,setInfo]=useState(start)
  const [form,setForm]=useState(initial)
@@ -41,6 +45,7 @@ function App(){
  const [dark,setDark]=useState(false)
  const [config,setConfig]=useState('')
  const [drive,setDrive]=useState(true)
+ const [downloads,setDownloads]=useState(false)
  const [options,setOptions]=useState<{id:string;title:string}[]>([])
  const [done,setDone]=useState(false)
  const [ready,setReady]=useState(false)
@@ -64,17 +69,19 @@ function App(){
  useEffect(()=>{document.documentElement.dataset.theme=dark?'dark':'light'},[dark])
  const update=(piece:Partial<ScanForm>)=>{setError('');setForm(old=>({...old,...piece}))}
  const locked=!!busy||converting||!ready
- function navigate(next:'convert'|'scan',link=''){
+ function navigate(next:View,link=''){
    if(locked)return
    setReport(null);setError('');setView(next)
    if(next==='convert'&&link)setTrackLink(old=>({url:link,revision:old.revision+1}))
-   if(next==='scan'&&link)update({source:'public',link,name:''})
+   if(next==='scan'&&!info.drive&&form.library==='drive')update({library:'local',folder:''})
+   if(next==='batch'&&(!batch||link))update({source:'public',link:link||form.link,name:'',
+     library:form.library==='names'?'local':form.library})
    sessionStorage.setItem('task',next)
    window.scrollTo(0,0)
  }
  function show(modal:Dialog){
    setError('');setConfig('')
-   if(modal==='connect')setDrive(form.library==='drive'||info.drive)
+   if(modal==='connect'){setDrive(form.library==='drive'||info.drive);setDownloads(info.downloads)}
    setDialog(modal)
  }
  async function run(label:string,fn:()=>Promise<void>){
@@ -85,7 +92,7 @@ function App(){
  const usesAccount=form.source==='youtube'||form.library==='drive'
  const scan=(demo=false)=>run(demo?'Preparing sample…':'Comparing tracks and filenames…',async()=>{
    const result=await request<Report>('scan',demo?{demo}:{
-     ...form,text:form.source==='text'?form.text:'',link:form.source==='text'?'':form.link,
+     ...form,batch,text:form.source==='text'?form.text:'',link:form.source==='text'?'':form.link,
      filenames:form.library==='names'?form.filenames:'',folder:form.library==='names'?'':form.folder
    })
    setReport(result);setReportPage(p=>p+1)
@@ -132,7 +139,7 @@ function App(){
   <header><div className="wrap row between">
     <button className="brand" aria-label="Needle home" disabled={locked} onClick={()=>navigate('convert')}><img src="/needle.svg" alt=""/>Needle</button>
     <nav aria-label="Tasks">
-     <button disabled={locked} aria-pressed={view==='convert'} onClick={()=>navigate('convert')}><AudioLines/>Convert audio</button>
+     <button disabled={locked} aria-pressed={view!=='scan'} onClick={()=>navigate('convert')}><AudioLines/>Convert audio</button>
      <button disabled={locked} aria-pressed={view==='scan'} onClick={()=>navigate('scan')}><ListMusic/>Check playlist</button>
     </nav>
     <div className="row tools">
@@ -142,18 +149,26 @@ function App(){
     </div>
   </div></header>
   <main className={report?'wrap':'wrap workspace'}>
+   {!report&&view!=='scan'&&<div className="convertModes toggle" role="group" aria-label="Conversion mode">
+    <button disabled={locked} aria-pressed={!batch} onClick={()=>navigate('convert')}>Single track</button>
+    <button disabled={locked} aria-pressed={batch} onClick={()=>navigate('batch')}><ListMusic/>Playlist batch</button>
+   </div>}
    <Convert key={trackLink.revision} initial={trackLink.url} visible={view==='convert'} disabled={!ready||!!busy}
-     lock={setConverting} playlist={url=>navigate('scan',url)}/>
-   {view==='scan'&&(!report?<section className={'card scan'+(dragging?' dragging':'')} onDragOver={e=>{
+     lock={setConverting} playlist={url=>navigate('batch',url)}/>
+   {view!=='convert'&&(!report?<section className={'card scan'+(dragging?' dragging':'')} onDragOver={e=>{
      if(e.dataTransfer.types.includes('Files')){e.preventDefault();setDragging(true)}
    }} onDragLeave={e=>{if(!e.currentTarget.contains(e.relatedTarget as Node))setDragging(false)}} onDrop={e=>{
      e.preventDefault();setDragging(false)
      const data=e.dataTransfer
-     run('Reading dropped files…',async()=>update(await droppedFiles(data)))
+     run('Reading dropped files…',async()=>{
+       const fields=await droppedFiles(data)
+       if(batch&&fields.library==='names')throw new Error('Use Browse folders to select recordings for conversion.')
+       update(fields)
+     })
    }}>
     <div className="singleHead">
-     <div><h1>Check a playlist<span className="period">.</span></h1>
-      <p>Find songs missing from your music folder.</p></div>
+     <div><h1>{batch?'Convert a playlist':'Check a playlist'}<span className="period">.</span></h1>
+      <p>{batch?'Check your drive, then save one track or a batch.':'Find songs missing from your music folder.'}</p></div>
      <RecordArt/>
     </div>
     <div className="sources">
@@ -166,7 +181,7 @@ function App(){
       </div></div>
       {form.source!=='text'?<>
        <label className="srOnly" htmlFor="url">Playlist link</label>
-       <div className="field"><Link2/><textarea rows={1} id="url" value={form.link} placeholder="Paste one or more playlist links" onChange={e=>update({link:e.target.value,name:''})}/></div>
+       <div className="field"><Link2/><textarea rows={1} id="url" value={form.link} placeholder={batch?'YouTube or YouTube Music playlist link':'Paste one or more playlist links'} onChange={e=>update({link:e.target.value,name:''})}/></div>
        {form.source==='youtube'?<button className="text" onClick={chooseList} disabled={!!busy}><ListMusic/>Choose from my playlists<ChevronRight/></button>:
         /^(?:https?:\/\/)?(?:(?:www\.|music\.|m\.)?youtube\.com\/(?:watch\?|shorts\/|live\/|embed\/)|youtu\.be\/)\S+$/i.test(form.link.trim())&&!/[?&]list=/.test(form.link)?
          <button className="text" onClick={()=>navigate('convert',form.link.trim())}>Convert this track<ArrowRight/></button>:
@@ -185,8 +200,8 @@ function App(){
       <div className="sourceHead"><h2>Music library</h2>
       <div className="toggle" role="group" aria-label="Music location">
        <button aria-pressed={form.library==='local'} onClick={()=>update({library:'local',folder:form.library==='drive'?'':form.folder})}><Computer/>This PC</button>
-       <button aria-pressed={form.library==='names'} onClick={()=>update({library:'names',folder:form.library==='drive'?'':form.folder})}><ListMusic/>Paste filenames</button>
-       {info.drive&&<button aria-pressed={form.library==='drive'} onClick={()=>{if(form.library!=='drive')update({library:'drive',folder:''})}}><ServiceIcon drive/>Drive API</button>}
+       {!batch&&<button aria-pressed={form.library==='names'} onClick={()=>update({library:'names',folder:form.library==='drive'?'':form.folder})}><ListMusic/>Paste filenames</button>}
+       {(batch||info.drive)&&<button aria-pressed={form.library==='drive'} onClick={()=>{if(form.library!=='drive')update({library:'drive',folder:''})}}><ServiceIcon drive/>{batch?'Google Drive':'Drive API'}</button>}
       </div></div>
       {form.library==='names'?<>
        <label className="srOnly" htmlFor="filenames">One filename per line</label>
@@ -196,23 +211,31 @@ function App(){
       </>:<>
       <label className="srOnly" htmlFor="folder">{form.library==='drive'?<>Drive folder link <small>Optional</small></>:'Music folder path'}</label>
       <div className="field"><FolderOpen/><input id="folder" value={form.folder} placeholder={form.library==='drive'?'Leave blank to scan My Drive':'Choose a folder or paste its path'} onChange={e=>update({folder:e.target.value})}/></div>
-      {form.library==='drive'?<p className="hint">Includes subfolders. Skips trash and shortcuts.</p>:<div className="row between subActions">
+      {form.library==='drive'?batch?<div className="subActions">
+       <p className="hint">{info.downloads?'Checks subfolders. Downloads only the files you select.':info.drive?'Metadata access can check names. For downloads, enable read-only file access or use a synced folder.':'Connect Google Drive or use This PC for a synced Drive folder.'}</p>
+       {!info.downloads&&<button className="text" disabled={locked} onClick={()=>show('connect')}>{info.drive?'Review Google permissions':'Connect Google Drive'}</button>}
+      </div>:<p className="hint">Includes subfolders. Skips trash and shortcuts.</p>:<div className="row between subActions">
        <button className="text" disabled={!!busy} onClick={()=>run('Choose a folder in Windows…',async()=>{
          const {folder}=await request<{folder:string}>('folder')
          if(folder)update({folder})
        })}><FolderOpen/>Browse folders</button>
-       <span className="hint">Includes all subfolders</span></div>}
+       <span className="hint">{batch?'Local or synced Drive folder, including subfolders':'Includes all subfolders'}</span></div>}
       </>}
      </div>
     </div>
     <div className="actions row between">
      <span className="hint row"><LockKeyhole/>{usesAccount?'Read-only Google access':form.source==='public'?'Only playlist IDs go to YouTube':'Offline scan on this PC'}</span>
      <div className="row controls">
-      <button className="plain" onClick={()=>scan(true)} disabled={!!busy||!ready}><Play/>Try a sample</button>
-      <button className="primary" disabled={!!busy||!ready} onClick={()=>scan()}>{busy&&!dialog?'Working…':'Scan library'}<ArrowRight/></button>
+      {!batch&&<button className="plain" onClick={()=>scan(true)} disabled={!!busy||!ready}><Play/>Try a sample</button>}
+      <button className="primary" disabled={locked||(form.library==='drive'&&!info.drive)} onClick={()=>scan()}>{busy&&!dialog?'Working…':batch?'Check tracks':'Scan library'}<ArrowRight/></button>
      </div>
     </div>
-   </section>:<Results key={reportPage} report={report} back={()=>navigate('scan')}
+   </section>:batch?<Batch key={reportPage} report={report} downloads={info.downloads} back={()=>navigate('batch')}
+      lock={setConverting} disabled={locked} review={row=>{setSong({...row,reportId:report.id});show('song')}}
+      refresh={async()=>{
+       setReport(await request<Report>('report',{id:report.id}))
+       setInfo(await request<Info>('state'))
+      }}/>:<Results key={reportPage} report={report} back={()=>navigate('scan')}
     refreshed={next=>{
       setReport(old=>old?.id===next.id?next:old)
       setInfo(old=>({...old,history:old.history.map(h=>h.id!==next.id?h:{...h,missing:next.rows.filter(r=>r.status==='missing').length})}))
@@ -225,7 +248,7 @@ function App(){
        setReport(await request('report',{id:h.id}));setReportPage(p=>p+1);window.scrollTo(0,0)
      })}><ListMusic/><b>{h.name}</b><span>{h.total} tracks · {h.missing} missing</span><time>{fmt(h.created)}</time><ChevronRight/></button>)}
    </section>}
-   <footer className="row between"><span>Needle 1.7.1</span><button className="text" disabled={!!busy||converting} onClick={()=>show('quit')}><Power/>Quit Needle</button></footer>
+   <footer className="row between"><span>Needle 1.8.0</span><button className="text" disabled={!!busy||converting} onClick={()=>show('quit')}><Power/>Quit Needle</button></footer>
   </main>
   {dialog&&<Modal title={{connect:'Connect Google',settings:'Settings',list:'Your playlists',song:song?.status==='missing'?'Find releases':'Track details',quit:'Quit Needle?'}[dialog]} locked={!!busy||converting} close={close}>
     {dialog==='connect'&&<>
@@ -237,11 +260,12 @@ function App(){
       </ol>
       <input hidden type="file" accept=".json" ref={creds} onChange={e=>read(e.currentTarget,'config')}/>
       <button className="outline" disabled={!!busy} onClick={()=>creds.current?.click()}><FileUp/>{config?'JSON selected · Change':info.connected?'Replace saved JSON':'Choose credentials JSON'}</button>
-      <label className="check"><input type="checkbox" checked={drive} onChange={e=>setDrive(e.target.checked)}/>Also allow read-only Drive metadata</label>
-      <p className="hint">{drive?'Google grants access to names and metadata across Drive, even when you scan one folder.':'Only read-only YouTube access will be requested. Use This PC to scan a synced folder.'}</p>
-      {info.connected&&<p className="hint">Reconnecting clears saved scans and choices to keep accounts separate.</p>}
+      <label className="check"><input type="checkbox" checked={drive} onChange={e=>{setDrive(e.target.checked);setDownloads(false)}}/>Check Google Drive</label>
+      {drive&&<label className="check"><input type="checkbox" checked={downloads} onChange={e=>setDownloads(e.target.checked)}/>Allow downloads from Google Drive</label>}
+      <p className="hint">{downloads?'Google grants read-only access to all files you can access in Drive. Needle downloads only the recordings you select.':drive?'Google grants access to names and metadata across Drive, even when you scan one folder.':'Only read-only YouTube access will be requested. Use This PC to scan a synced folder.'}</p>
+      {info.connected&&<p className="hint">Reconnecting clears saved scans, choices, searches and organizer settings to keep accounts separate.</p>}
       <div className="modalBtns"><button disabled={(!config&&!info.connected)||!!busy} className="primary" onClick={()=>run('Complete sign-in in your browser within 3 minutes…',async()=>{
-        const next=await request<Info>('connect',{drive,config})
+        const next=await request<Info>('connect',{drive,downloads,config})
         setInfo(next);setReport(null);setOptions([]);setSong(null)
         setTrackLink(old=>({url:'',revision:old.revision+1}))
         if(!drive&&form.library==='drive')update({library:'local',folder:''})
@@ -267,11 +291,11 @@ function App(){
      <p>Needle keeps your last 10 scans for up to 28 days. Clearing history also removes inputs, choices, searches and artist aliases.</p>
      <button className="outline" onClick={()=>clear(false)}>Clear history</button>
      <details className="optional"><summary>Privacy and online lookups</summary>
-      <p>Audio stays on this PC. With a link, converting or getting details sends the video ID to YouTube. Pasted lists work offline. Playlist links use YouTube.</p>
+      <p>Needle converts files on your PC. YouTube receives video or playlist IDs for lookups. You can check pasted lists offline against a local folder. With optional Drive file access, Needle downloads selected recordings to a temporary folder for conversion.</p>
       <p>Release searches send keywords and filters to the selected sources. Album and tracklist lookups send artist and title or album IDs to MusicBrainz.</p>
      </details>
      <details className="optional"><summary>Optional Google API access{info.connected?' · Connected':''}</summary>
-      <p>{!info.connected?'Use a Google Cloud project for private playlists, Drive or optional YouTube searches.':info.drive?'YouTube and Drive metadata connected.':'YouTube connected.'}</p>
+      <p>{!info.connected?'Use a Google Cloud project for private playlists, Drive or optional YouTube searches.':info.downloads?'YouTube and read-only Drive downloads connected.':info.drive?'YouTube and Drive metadata connected.':'YouTube connected.'}</p>
       <div className="row controls"><button className="outline" onClick={()=>show('connect')}>{info.connected?'Reconnect':'Connect Google'}</button>
       {info.connected&&<button className="plain" onClick={()=>clear(true)}>Disconnect</button>}</div>
      </details>

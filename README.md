@@ -1,6 +1,6 @@
-# Needle 1.7.1
+# Needle 1.8.0
 
-Needle is a free Windows x64 app. Choose **Convert audio** to save a tagged copy of a local recording or **Check playlist** to compare YouTube and YouTube Music playlists with your files. Both work without a Google account.
+Needle is a free Windows x64 app. **Convert audio** saves tagged copies of one recording or a playlist. **Check playlist** compares a playlist with your files. Use local or synced folders without a Google account, or connect Google Drive for a cloud inventory and optional downloads.
 
 ## Open the app
 
@@ -8,7 +8,17 @@ Double-click **dist/Needle/Needle.exe**. For another PC, extract **dist/Needle-W
 
 Choose **Check playlist → Try a sample** to see a fictional library. Sample scans stay out of history. **Quit Needle** stops the local server. If you close the browser, the server exits after about three minutes without a heartbeat once any active task finishes.
 
-## Convert audio
+## Convert a playlist
+
+1. Open **Convert audio → Playlist batch**. Paste a YouTube or YouTube Music playlist link. You can also use **Paste list** or choose a playlist under **My account** when connected. A single video link with a playlist ID offers **Use whole playlist**.
+2. Choose **This PC → Browse folders** to check a local or synced Drive folder, including all subfolders. Or select **Google Drive**, enter a folder link or leave it blank for My Drive. Click **Check tracks**. A complete scan of an empty folder is allowed in batch mode.
+3. Needle lists missing tracks first. **Find more recordings** checks another local folder and preselects unique matches for missing tracks. **Choose file** saves one from a recording you select. Use **Review** to confirm uncertain matches. YouTube supplies playlist details only.
+4. Choose **Best available**, **MP3** or **FLAC** and a destination on your PC. Use **Save** or **Download** beside one recording. For a batch, check individual rows or use **Select all ready**, then **Save selected** or **Download selected**. Selection spans all pages in the current filter. Changing a filter clears the selection. Repeated recordings are selected once.
+5. Keep the queue open while it processes one recording at a time. Pause, resume, stop after the current recording or retry failed rows. The list shows where each copy was saved. The counts at the top describe the checked folder. A new copy outside that folder does not add the original to Drive.
+
+**Google Drive downloads are optional.** During connection, select **Check Google Drive** and enable **Allow downloads from Google Drive** to read recordings. Otherwise Drive access covers names and metadata only. Existing connections can use **Review Google permissions** before checking tracks. Reconnecting clears scan history, choices, searches and organizer settings. A synced Drive folder works through **This PC** without changing permissions.
+
+## Convert one track
 
 1. Open **Convert audio**. Paste a YouTube or YouTube Music song link for the title and artist, or leave it blank to work offline. You need a local audio or video file you own or have permission to convert. Needle uses the link for identification and song details only.
 2. Choose **Best available** to keep the original audio stream where supported, or select **MP3** or **FLAC**. Converting compressed audio to FLAC cannot restore lost detail.
@@ -81,7 +91,7 @@ Type words in any order in **Filter tracks** to search across the playlist title
 
 1. For a missing track, select **Find releases**. Type your own keywords or open **Search options** for suggested terms, sources and filters. Needle strips common video labels, keeps recording versions and suggests alternatives from available artist names, kana readings, bilingual titles, album names and show credits. It leaves unknown kanji readings and translations alone.
 2. Choose **Free music only** to check [Internet Archive](https://archive.org/) and [Openverse](https://openverse.org/) for audio labeled Creative Commons or public domain. **Torrents only** searches [Nyaa](https://github.com/nyaadevs/nyaa/blob/master/nyaa/templates/rss.xml) audio listings and Archive items marked with the [Archive BitTorrent format](https://archivesupport.zendesk.com/hc/en-us/articles/360004715251-Archive-BitTorrents). The quality filter applies to Nyaa. **Search all** checks all three services plus [MusicBrainz](https://musicbrainz.org/doc/MusicBrainz_API/Search) for song information and album tracklists. You can also choose one service.
-3. **Broaden search** tries the current terms and up to two distinct alternatives, including album names or alternate titles from matching catalog entries. Expand **Searches** to see which terms ran. Strong, possible and weak matches include reasons. Matching entries share a result when artist, title and album agree. Use **Tracklist** to inspect returned album tracks where available. A result never marks a local file as found. Needle never downloads media, magnets or torrent files.
+3. **Broaden search** tries the current terms and up to two distinct alternatives, including album names or alternate titles from matching catalog entries. Expand **Searches** to see which terms ran. Strong, possible and weak matches include reasons. Matching entries share a result when artist, title and album agree. Use **Tracklist** to inspect returned album tracks where available. A result never marks a local file as found. Release searches never download media, magnets or torrent files.
 4. **Remember on this PC** saves a preferred search per track and up to eight aliases per artist. Saved aliases also help the next local scan. **Forget search** restores the default keywords for that track. To remove shared aliases, clear the field and save.
 5. **Search missing tracks** lets you select up to ten distinct missing tracks on the current page and run their displayed queries sequentially. Stop at any time. Open **Find releases** on each row to see results for this report session.
 
@@ -105,7 +115,9 @@ Needle creates a separate file such as `North/Evening/1-03 - North - Harbor.m4a`
 
 ## Privacy and storage
 
-The UI binds to 127.0.0.1 on a random port. Launch the app again instead of bookmarking this address. Google sign-in uses a desktop client, an authorization code with PKCE, and a loopback callback. YouTube access is read-only. [Drive metadata permission](https://developers.google.com/workspace/drive/api/guides/api-specific-auth) is read-only and covers the account even when a scan uses one folder. The app requests names and metadata, never file contents.
+The UI binds to 127.0.0.1 on a random port. Launch the app again instead of bookmarking this address. Google sign-in uses a desktop client, an authorization code with PKCE, and a loopback callback. YouTube access is read-only.
+
+Google's [Drive permission options](https://developers.google.com/workspace/drive/api/guides/api-specific-auth) apply to the entire account. The default Drive connection only reads metadata. The optional read-only file permission allows access to all files the account can read. Needle requests content only for specific recordings selected from a checked Drive library. It checks [download availability](https://developers.google.com/workspace/drive/api/guides/manage-downloads) and saves a temporary local file for conversion. The temporary copy is removed after processing. Each Drive file is limited to 2 GiB. Needle never uploads or changes the original Drive recording.
 
 The database is stored at `%LOCALAPPDATA%\Needle\library.sqlite`. Google credentials are protected by Windows DPAPI for your Windows user. The scan reports, filenames, saved inputs, and decisions are local data in SQLite. The app keeps up to ten reports, pruning reports older than 28 days on use. Decisions are remembered for the same tracks and candidate files. Clear history to remove scans, saved inputs and decisions. Disconnect also removes the locally stored credentials. You can revoke account consent under [Google connections](https://myaccount.google.com/connections).
 
@@ -127,6 +139,7 @@ python -B -I tools/package.py
 npm.cmd run test:browser
 # With a trusted ffmpeg.exe beside dist/Needle/Needle.exe or in NEEDLE_TEST_FFMPEG
 npm.cmd run test:studio
+npm.cmd run test:batch
 ```
 
 If Python is outside PATH, substitute its full executable path using PowerShell's call operator. Set NEEDLE_TEST_FFMPEG to the full path of a trusted ffmpeg.exe before running the Python suite to test synthetic silent videos, codec preservation and tag readback. The included app icon can be rebuilt from the vector source with `node tools/icon.mjs`. Close the launcher before rebuilding. Build outputs are in dist. The test launcher writes to an isolated test database and uses synthetic files, simulated catalog responses and network failures.

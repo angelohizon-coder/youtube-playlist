@@ -68,7 +68,7 @@ class AppServer(ThreadingHTTPServer):
                 self.studio.grant(folder)
             return {'folder': folder}
         if action == 'refresh' or action.startswith('studio'):
-            if action in ('studioOpen', 'studioChoose', 'refresh'):
+            if action in ('studioOpen', 'studioChoose', 'studioBatchSave', 'refresh'):
                 if type(body.get('id')) is not int or not 0 < body['id'] < 2**63:
                     raise ValueError('Open an existing scan first.')
             if action == 'refresh':
@@ -110,7 +110,7 @@ class AppServer(ThreadingHTTPServer):
                 raise ValueError("Choose MP3 or FLAC and select your file in Windows.")
             return conversion.convert(body['format'])
         if action == 'connect':
-            result = self.lib.connect(body['config'], body['drive'] is True)
+            result = self.lib.connect(body['config'], body['drive'] is True, downloads=body.get('downloads') is True)
             self.organizer = organizer.Organizer()
             self.studio = studio.Studio(self.lib)
             enrichment.clear_cache()

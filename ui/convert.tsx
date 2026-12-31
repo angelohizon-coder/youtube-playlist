@@ -15,11 +15,15 @@ type Saved={path?:string;format:string;tags:Tags;warning:string;folders?:Folders
 type Props={initial:string;visible:boolean;disabled:boolean;lock:(active:boolean)=>void;playlist:(url:string)=>void}
 const empty:Tags={title:'',artist:'',album:''}
 
-function playlistOnly(link:string){
+function playlistLink(link:string){
  try{
   const url=new URL(link.includes('://')?link:'https://'+link)
-  return /^(?:www\.|music\.|m\.)?youtube\.com$/.test(url.hostname)&&url.pathname==='/playlist'&&!!url.searchParams.get('list')
- }catch{return false}
+  const id=url.searchParams.get('list')
+  if(!id||!/^[\w-]{1,256}$/.test(id)||!/^https?:$/.test(url.protocol)||url.username||url.password||url.port)return
+  if(!/^(?:(?:www\.|music\.|m\.)?youtube\.com|youtu\.be)$/.test(url.hostname))return
+  const only=url.pathname==='/playlist'&&url.hostname!=='youtu.be'
+  return {only,url:only?link:'https://www.youtube.com/playlist?list='+id}
+ }catch{return}
 }
 
 export function Convert({initial,visible,disabled,lock,playlist}:Props){
@@ -40,7 +44,8 @@ export function Convert({initial,visible,disabled,lock,playlist}:Props){
  },[error,saved,note])
  if(!visible)return null
  const url=value.trim()
- const list=playlistOnly(url)
+ const collection=playlistLink(url)
+ const list=collection?.only
  const busy=disabled||!!task
  const tags={...empty,...details,...edits}
  function reset(){setSaved(undefined);setNote('');setError('')}
@@ -87,6 +92,7 @@ export function Convert({initial,visible,disabled,lock,playlist}:Props){
    {value&&<button className="icon" aria-label="Clear link" disabled={busy} onClick={()=>{change('');input.current?.focus()}}><X/></button>}
   </div>
   <p id="linkPurpose" className="hint">Needle asks YouTube for song details only. Audio comes from your file.</p>
+  {collection&&!list&&<button className="text" disabled={busy} onClick={()=>playlist(collection.url)}>Use whole playlist<ArrowRight/></button>}
   {list?<button className="outline toPlaylist" disabled={busy} onClick={()=>playlist(url)}>Check this playlist<ArrowRight/></button>:<>
    <fieldset className="formatChoice" disabled={busy}>
     <legend>Output format</legend>

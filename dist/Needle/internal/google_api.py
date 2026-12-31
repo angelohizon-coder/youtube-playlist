@@ -1,8 +1,9 @@
-"""Google desktop sign-in and read-only playlist and Drive metadata access."""
+"""Google desktop sign-in, read-only playlists and optional Drive file access."""
 
 import base64
 import hashlib
 import json
+import os
 import re
 import secrets
 import time
@@ -10,10 +11,12 @@ import webbrowser
 from collections import deque
 from http.client import HTTPException
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
 from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
+import conversion
 import keywords
 
 from media import EXTENSIONS, MediaFiles
@@ -25,8 +28,12 @@ _YOUTUBE = "https://youtube.googleapis.com/youtube/v3/"
 _DRIVE = "https://www.googleapis.com/drive/v3/files"
 _PLAYLIST_SCOPE = "https://www.googleapis.com/auth/youtube.readonly"
 _DRIVE_SCOPE = "https://www.googleapis.com/auth/drive.metadata.readonly"
+_DRIVE_DOWNLOAD_SCOPE = "https://www.googleapis.com/auth/drive.readonly"
 _FOLDER = "application/vnd.google-apps.folder"
 _ID = re.compile(r"[a-zA-Z0-9_-]{1,256}")
+_DRIVE_NUMBER = re.compile(r"[0-9]{1,19}")
+_DOWNLOAD_LIMIT = 2 * 1024 ** 3
+_CHUNK_SIZE = 1024 ** 2
 
 
 def parse_credentials(raw: str) -> dict:
@@ -52,7 +59,7 @@ class _NoRedirect(HTTPRedirectHandler):
         return None
 
 
-def _http_message(error: HTTPError, service: str) -> str:
+def _http_message(error: HTTPError, service: str, *, download=False) -> str:
     try:
         with error:
             body = json.loads(error.read(65536)).get("error")
@@ -70,8 +77,11 @@ def _http_message(error: HTTPError, service: str) -> str:
     if service == "YouTube" and error.code in (400, 403, 404):
         return ("YouTube could not read this playlist. Check the link, signed-in channel and "
                 "YouTube Data API v3 access. Some Music mixes are unavailable.")
+    if download and error.code == 403:
+        return ("Google Drive blocked this download. Check the file's sharing permissions "
+                "and reconnect Google with read-only Drive file access.")
     if service == "Google Drive" and error.code in (400, 403, 404):
-        return ("Google Drive could not read this folder. Check the folder link, sharing "
+        return ("Google Drive could not read this file or folder. Check the link, sharing "
                 "permissions and Drive API access.")
     return f"{service} returned HTTP {error.code}. Check your Google connection and retry."
 
@@ -149,9 +159,13 @@ def _browser_code(client_id, scopes, challenge):
     return result["code"], redirect
 
 
-def authorize(config: dict, drive: bool) -> str:
+def authorize(config: dict, drive: bool, *, downloads: bool = False) -> str:
     """Request an offline grant using a fresh loopback port and PKCE verifier."""
-    scopes = [_PLAYLIST_SCOPE, _DRIVE_SCOPE] if drive else [_PLAYLIST_SCOPE]
+    if type(downloads) is not bool or (downloads and drive is not True):
+        raise ValueError("Enable Google Drive before requesting file downloads.")
+    scopes = [_PLAYLIST_SCOPE]
+    if drive:
+        scopes.append(_DRIVE_DOWNLOAD_SCOPE if downloads else _DRIVE_SCOPE)
     verifier = secrets.token_urlsafe(64)
     challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=")
     try:
@@ -285,7 +299,8 @@ def drive_files(token: str, folder: str) -> MediaFiles:
         children = _items(
             _DRIVE, token, "files", **corpus, q=f"trashed = false and ({parents})",
             supportsAllDrives="true", spaces="drive", pageSize=1000,
-            fields="nextPageToken,incompleteSearch,files(id,name,mimeType,parents,trashed,videoMediaMetadata(durationMillis))",
+            fields=("nextPageToken,incompleteSearch,files(id,name,mimeType,parents,trashed,"
+                    "version,videoMediaMetadata(durationMillis))"),
         )
         files.subfolder_count += len(batch) - int(root["id"] in batch)
         for item in children:
@@ -304,9 +319,106 @@ def drive_files(token: str, folder: str) -> MediaFiles:
                     mime.startswith(("audio/", "video/")) or name.lower().endswith(EXTENSIONS)):
                 entry = {"id": file_id, "name": name, "path": path,
                          "url": f"https://drive.google.com/file/d/{file_id}/view"}
+                if _DRIVE_NUMBER.fullmatch(version := str(item.get("version", ""))):
+                    entry["version"] = version
                 metadata = item.get("videoMediaMetadata") or {}
                 millis = str(metadata.get("durationMillis", "")) if isinstance(metadata, dict) else ""
                 if re.fullmatch(r"[0-9]{1,10}", millis) and (seconds := keywords.duration_seconds(int(millis) / 1000)):
                     entry["durationSeconds"] = seconds
                 files.append(entry)
     return files
+
+
+def _media_type(value):
+    """Allow ordinary Drive media, including files served as generic binary data."""
+    mime = str(value).split(";", 1)[0].strip().lower()
+    return mime in ("application/octet-stream", "application/ogg", "application/mp4",
+                    "application/x-flac", "application/x-matroska") or (
+        re.fullmatch(r"(audio|video)/[a-z0-9.+_-]+", mime)
+        and "mpegurl" not in mime and "scpls" not in mime)
+
+
+def _download_info(token, file_id, suffix, expected_version):
+    item = _request(_DRIVE + "/" + file_id, token=token, params={
+        "supportsAllDrives": "true",
+        "fields": "id,name,mimeType,trashed,version,size,sha256Checksum,capabilities(canDownload)",
+    })
+    if item.get("id") != file_id or item.get("trashed") is not False:
+        raise ValueError("This Google Drive file is unavailable or in the trash. Scan the folder again.")
+    if expected_version and str(item.get("version")) != expected_version:
+        raise ValueError("The Google Drive file changed since the scan. Scan the folder again.")
+    capabilities = item.get("capabilities")
+    if not isinstance(capabilities, dict) or capabilities.get("canDownload") is not True:
+        raise ValueError("Google Drive does not allow this account to download the selected file.")
+    name = item.get("name")
+    if (not _media_type(item.get("mimeType")) or not isinstance(name, str)
+            or not name.lower().endswith(suffix)):
+        raise ValueError("Choose an audio or video file with the same extension as the scanned file.")
+    size = str(item.get("size", ""))
+    if not _DRIVE_NUMBER.fullmatch(size) or not 0 < int(size) <= _DOWNLOAD_LIMIT:
+        raise ValueError("Choose a nonempty Google Drive file with a known size of at most 2 GiB.")
+    checksum = item.get("sha256Checksum", "")
+    if checksum != "" and (not isinstance(checksum, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", checksum)):
+        raise ValueError("Google Drive returned an unreadable file checksum.")
+    return int(size), checksum.lower()
+
+
+def _stream_file(response, output, size, checksum):
+    if response.status != 200 or not _media_type(response.headers.get("Content-Type")):
+        raise ValueError("Google Drive did not return the requested audio or video file.")
+    if response.headers.get("Content-Length", str(size)) != str(size):
+        raise ValueError("The Google Drive file size changed. Scan the folder again.")
+    digest = hashlib.sha256() if checksum else None
+    remaining = size
+    while chunk := response.read(min(_CHUNK_SIZE, remaining + 1)):
+        if len(chunk) > remaining:
+            raise ValueError("The Google Drive download exceeded the expected size. Scan the folder again.")
+        output.write(chunk)
+        remaining -= len(chunk)
+        if digest:
+            digest.update(chunk)
+    if remaining or (digest and digest.hexdigest() != checksum):
+        raise ValueError("The Google Drive download was incomplete or changed. Scan the folder again.")
+
+
+def download_file(token: str, file_id: str, destination: Path, *, expected_version: str = "") -> Path:
+    """Fetch one previously selected Drive file into the caller's private temporary directory."""
+    if not isinstance(token, str) or not re.fullmatch(r"[!-~]{1,8192}", token):
+        raise ValueError("Reconnect Google with read-only Drive file access.")
+    if (not isinstance(file_id, str) or not _ID.fullmatch(file_id)
+            or not isinstance(expected_version, str)
+            or (expected_version and not _DRIVE_NUMBER.fullmatch(expected_version))):
+        raise ValueError("Choose a valid file from the scanned Google Drive folder.")
+    created = None
+    try:
+        if (not isinstance(destination, Path) or not conversion._local(destination)
+                or destination.suffix.lower() not in EXTENSIONS or os.path.lexists(destination)
+                or not destination.parent.is_dir()):
+            raise ValueError("Choose a fresh temporary media file on a local drive.")
+        parent = destination.parent.stat()
+        size, checksum = _download_info(token, file_id, destination.suffix.lower(), expected_version)
+        request = Request(_DRIVE + "/" + file_id + "?alt=media&supportsAllDrives=true",
+                          headers={"Authorization": "Bearer " + token, "Accept-Encoding": "identity"})
+        with build_opener(_NoRedirect).open(request, timeout=30) as response:
+            if not conversion._local(destination) or not os.path.samestat(parent, destination.parent.stat()):
+                raise ValueError("The temporary download folder changed. Retry the conversion.")
+            with destination.open("xb") as output:
+                created = os.fstat(output.fileno())
+                _stream_file(response, output, size, checksum)
+        if (not conversion._local(destination) or not os.path.samestat(created, saved := destination.stat())
+                or saved.st_size != size):
+            raise ValueError("The temporary download changed. Retry the conversion.")
+        created = None
+        return destination
+    except HTTPError as exc:
+        raise ValueError(_http_message(exc, "Google Drive", download=True)) from None
+    except (OSError, HTTPException):
+        raise ValueError("Could not save the Drive file. Check your connection and temporary disk space.") from None
+    finally:
+        if created:
+            try:
+                if (conversion._local(destination) and destination.exists()
+                        and os.path.samestat(created, destination.stat())):
+                    destination.unlink(missing_ok=True)
+            except OSError:
+                raise ValueError("Could not remove the incomplete temporary Drive file.") from None

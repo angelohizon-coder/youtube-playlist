@@ -1,12 +1,13 @@
 {
   "name": "needle-library",
   "private": true,
-  "version": "1.7.1",
+  "version": "1.8.0",
   "type": "module",
   "scripts": {
     "build": "tsc --noEmit && vite build --outDir web",
     "test:browser": "node tests/browser.mjs",
-    "test:studio": "node tests/studio-browser.mjs"
+    "test:studio": "node tests/studio-browser.mjs",
+    "test:batch": "node tests/batch-browser.mjs"
   },
   "dependencies": {
     "react": "19.3.0",

@@ -18,15 +18,15 @@ export type Keywords = {
 export type Song = Keywords & {
   title:string; artist:string; channel:string; videoId:string; status:Status; reason:string
   track?:string; disc?:string; album_artist?:string; date?:string; genre?:string; composer?:string
-  durationSeconds?:number; organizedPath?:string; reportId?:number
+  durationSeconds?:number; organizedPath?:string; reportId?:number; scanStatus?:Status
   language?:string;isrc?:string;publisher?:string;lyricist?:string;performer?:string;conductor?:string;
   arranger?:string;producer?:string;catalog_number?:string;musicbrainz_trackid?:string;musicbrainz_albumid?:string
   key:string; search:string; album?:string; manual?:boolean; discovery?:SearchSnapshot
   candidates:{id:string;name:string;path:string;url:string}[]
 }
-export type Report = { id:number; name:string; created:number; demo:boolean; fileCount:number; subfolderCount?:number; localFolder?:string; rows:Song[] }
+export type Report = { id:number; name:string; created:number; demo:boolean; fileCount:number; subfolderCount?:number; localFolder?:string; driveFolder?:string; rows:Song[] }
 export type ScanForm = { source:'public'|'youtube'|'text'; library:'drive'|'local'|'names'; name:string; link:string; folder:string; filenames:string; text:string }
-export type Info = {connected:boolean; drive:boolean; dark:boolean; history:{id:number; name:string; total:number; missing:number; created:number}[]; form:Partial<ScanForm>}
+export type Info = {connected:boolean; drive:boolean; downloads:boolean; dark:boolean; history:{id:number; name:string; total:number; missing:number; created:number}[]; form:Partial<ScanForm>}
 export const labels:Record<Status,string> = {missing:'Missing', found:'Found', review:'Review', duplicate:'Duplicates', unavailable:'Unavailable'}
 export const external = {target:'_blank',rel:'noreferrer noopener'}
 const secret = location.hash.slice(1) || sessionStorage.getItem('key') || ''

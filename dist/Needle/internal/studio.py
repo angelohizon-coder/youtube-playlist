@@ -1,13 +1,16 @@
 """A local, user-authorized library workspace. Media requests use opaque IDs."""
 from collections import defaultdict
+from contextlib import ExitStack
 import json
 from pathlib import Path
 import secrets
 import sqlite3
+import tempfile
 
 import analysis
 import conversion
 import enrichment
+import google_api
 from library import local_files, protect
 import matcher
 import music_metadata
@@ -36,6 +39,9 @@ def _choose(kind, initial=None):
         root = tk.Tk()
         root.withdraw()
         root.attributes("-topmost", True)
+        if kind == "file":
+            return filedialog.askopenfilename(parent=root, title="Choose a recording for this track",
+                filetypes=[("Audio and video", tuple("*" + ext for ext in conversion._INPUT))])
         if kind == "ffmpeg":
             return filedialog.askopenfilename(parent=root, title="Choose a trusted ffmpeg.exe",
                                                filetypes=[("FFmpeg", "ffmpeg.exe")])
@@ -56,6 +62,16 @@ def _stamp(path):
     return info.st_size, info.st_mtime_ns
 
 
+def _granted_file(root, files, key):
+    if not isinstance(key, str) or key not in files:
+        raise ValueError("Select a file from this folder.")
+    item = files[key]
+    path = Path(item["path"])
+    if not path.is_relative_to(root) or _stamp(path) != (item["size"], item["modified"]):
+        raise ValueError("This recording changed. Reload the folder before continuing.")
+    return path
+
+
 def _public_audio(audio):
     return {k: v for k, v in audio.items() if k != "fingerprint"}
 
@@ -74,6 +90,8 @@ class Studio:
         self.session = self.report = None
         self.files = {}
         self.stats = {}
+        self._picks = []
+        self._primary = None
         self.prefs = preferences(json.loads(lib.setting("studioPrefs", "{}")))
         stored = lib.setting("studioFolders")
         if self.prefs["remember"] and stored:
@@ -105,8 +123,11 @@ class Studio:
             self.session = None
             self.files.clear()
             self.stats.clear()
+            self._picks.clear()
 
-    def _open(self, report_id):
+    def _open(self, report_id, *, batch=False):
+        if not batch or (self._primary and self._primary["id"] != report_id):
+            self._primary = None
         if not self.source:
             raise ValueError("Choose your recordings folder in Windows first.")
         report = self.lib.report(report_id)
@@ -123,6 +144,12 @@ class Studio:
                       and all(files[key][k] == self.files[key][k] for k in ("size", "modified"))}
         self.files, self.report = files, report
         self.session = secrets.token_urlsafe(20)
+        if batch and report.get("localFolder") and root == Path(report["localFolder"]):
+            # Keep a second grant only for the checked folder's confirmed recordings.
+            confirmed = {row["candidates"][0]["id"] for row in report["rows"]
+                         if row["status"] == "found" and len(row["candidates"]) == 1}
+            self._primary = dict(id=report_id, session=self.session, root=root,
+                                 files={key: files[key] for key in confirmed if key in files})
         return dict(session=self.session, files=[dict(id=key, name=f["name"], relative=f["relative"],
                     size=f["size"], stats=_public_audio(self.stats[key]) if key in self.stats else None)
                     for key, f in files.items()], subfolders=items.subfolder_count, **self._matches())
@@ -163,6 +190,7 @@ class Studio:
                 ids.extend(neighbors)
                 reason += " Similar recordings are included for comparison."
             result.append(dict(pick=pick, ids=ids, reason=reason, tags=tags))
+        self._picks = [match["pick"] for match in result]
         return dict(matches=result, duplicates=duplicates)
 
     def _duplicates(self):
@@ -187,17 +215,87 @@ class Studio:
         return dict(pairs=pairs, limited=False)
 
     def _file(self, key):
-        if not isinstance(key, str) or key not in self.files:
-            raise ValueError("Select a file from this folder.")
-        item = self.files[key]
-        path = Path(item["path"])
-        if not path.is_relative_to(self.source) or _stamp(path) != (item["size"], item["modified"]):
-            raise ValueError("This recording changed. Reload the folder before continuing.")
+        return _granted_file(self.source, self.files, key)
+
+    def _batch_local(self, body, row):
+        index, key, session = body["index"], body["file"], body["session"]
+        active = self.session and self.session == session and self.report["id"] == body["id"]
+        if active:
+            if index >= len(self._picks) or self.report["rows"][index]["key"] != row["key"]:
+                raise ValueError("The scan changed. Reload the folder.")
+            path = self._file(key)
+        elif self._primary and session == self._primary["session"] and body["id"] == self._primary["id"]:
+            path = _granted_file(self._primary["root"], self._primary["files"], key)
+        else:
+            raise ValueError("This folder session changed. Reload the folder.")
+        matched = (row["status"] == "found" and len(row["candidates"]) == 1
+                   and row["candidates"][0]["id"] == key and row["candidates"][0]["path"] == str(path))
+        # A separate recordings folder may have a strong match for a missing or Drive row.
+        if not matched and (not active or row.get("manual") or self._picks[index] != key):
+            raise ValueError("Choose a matching recording or select a single file in Windows.")
         return path
 
-    def _export(self, body, ffmpeg, path):
-        index = _index(body, len(self.report["rows"]))
-        row = self.report["rows"][index]
+    def _batch_drive(self, row, is_drive, stack):
+        if not is_drive or not self.lib.setting("drive") or not self.lib.setting("downloads"):
+            raise ValueError("Connect Google Drive with file access and scan your Drive recordings first.")
+        if row["status"] != "found" or len(row["candidates"]) != 1:
+            raise ValueError("Confirm a single Google Drive recording before converting this track.")
+        candidate = row["candidates"][0]
+        key = candidate.get("id")
+        if (not isinstance(key, str) or not google_api._ID.fullmatch(key)
+                or candidate.get("url") != f"https://drive.google.com/file/d/{key}/view"):
+            raise ValueError("Select a recording from a Google Drive scan.")
+        suffix = Path(candidate["name"]).suffix.lower()
+        if suffix not in conversion._INPUT:
+            raise ValueError("Choose a supported audio or video recording.")
+        # Neither a Drive filename nor a client-supplied path can name the temporary file.
+        root = organizer._directory(Path(tempfile.gettempdir()))
+        directory = stack.enter_context(tempfile.TemporaryDirectory(prefix="needle-drive-", dir=root))
+        path = organizer._directory(Path(directory)) / ("source" + suffix)
+        version = candidate.get("version")
+        options = {"expected_version": version} if version else {}
+        google_api.download_file(self.lib.token(), key, path, **options)
+        conversion._check_source(path)
+        return path
+
+    def _batch_save(self, body):
+        """Convert one current scan row. The caller can only echo existing grants."""
+        if not isinstance(body, dict):
+            raise ValueError("Choose a playlist track.")
+        mode = body.get("mode")
+        fields = {"id", "index", "mode", "format", "output"}
+        if mode == "local":
+            fields.update(("session", "file"))
+        if (set(body) != fields or mode not in ("drive", "local", "pick")
+                or body["format"] not in ("best", "mp3", "flac")):
+            raise ValueError("Choose a recording and a supported output format.")
+        if not self.output or body["output"] != str(self.output):
+            raise ValueError("The destination changed. Choose the output folder again.")
+        organizer._directory(self.output)
+        row, is_drive = self.lib.batch_row(body["id"], body["index"])
+        if self._primary and self._primary["id"] != body["id"]:
+            self._primary = None
+        if row["status"] == "unavailable" or row.get("unavailable"):
+            raise ValueError("This track is unavailable.")
+        ffmpeg = conversion._ffmpeg()
+        if not ffmpeg:
+            raise ValueError("Select a trusted ffmpeg.exe to use the audio tools.")
+        with ExitStack() as stack:
+            if mode == "drive":
+                path = self._batch_drive(row, is_drive, stack)
+            elif mode == "local":
+                path = self._batch_local(body, row)
+            else:
+                selected = _choose("file")
+                if not selected:
+                    return {}
+                path = Path(selected)
+                conversion._check_source(path)
+            job = dict(index=body["index"], prefs=self.prefs | {"format": body["format"]})
+            return self._export(job, ffmpeg, path, body["id"], row)
+
+    def _export(self, body, ffmpeg, path, report_id, row):
+        index = body["index"]
         if row["status"] == "unavailable":
             raise ValueError("This track is unavailable.")
         overrides = music_metadata.validate_overrides(body.get("edits", {}))
@@ -230,7 +328,7 @@ class Studio:
         values = tags | {key: None for key, value in overrides.items() if not value}
         conversion.write_audio(ffmpeg, path, destination, fmt, audio, values, replaygain=prefs["gain"])
         try:
-            self.lib.record_copy(self.report["id"], index, destination)
+            self.lib.record_copy(report_id, index, destination)
         except (OSError, ValueError, sqlite3.Error):
             warnings.append("Saved the copy. Rescan to refresh this track.")
         if body.get("artwork") is True:
@@ -274,9 +372,12 @@ class Studio:
                     else:
                         self.output = organizer._directory(Path(chosen))
                     self._persist()
+                return dict(self.config(), chosen=bool(chosen))
             return self.config()
         if action == "studioOpen":
-            return self._open(body.get("id"))
+            return self._open(body.get("id"), batch=body.get("batch") is True)
+        if action == "studioBatchSave":
+            return self._batch_save(body)
         if not self.session or body.get("session") != self.session:
             raise ValueError("This folder session changed. Reload the folder.")
         if action == "studioMatches":
@@ -309,5 +410,6 @@ class Studio:
         if action == "studioIdentify":
             return analysis.identify(ffmpeg, source, body.get("key", ""), body.get("userKey", ""))
         if action == "studioWrite":
-            return self._export(body, ffmpeg, source)
+            rows = self.report["rows"]
+            return self._export(body, ffmpeg, source, self.report["id"], rows[_index(body, len(rows))])
         raise ValueError("Unknown library action.")

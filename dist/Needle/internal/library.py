@@ -231,6 +231,7 @@ class Library:
     def __init__(self, home):
         home.mkdir(exist_ok=True, parents=True)
         self.path = home / "library.sqlite"
+        self._batch_snapshot = None
         with closing(self.db()) as db:
             db.executescript("""
             CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value BLOB);
@@ -272,21 +273,25 @@ class Library:
             history = [dict(id=i, created=t, name=n, **json.loads(s)) for i,t,n,s in db.execute(
                 "SELECT id,created,name,summary FROM reports ORDER BY id DESC")]
         return dict(connected=bool(self.setting("auth")), drive=bool(self.setting("drive")), dark=bool(self.setting("dark")),
+                    downloads=bool(self.setting("drive") and self.setting("downloads")),
                     history=history, form=json.loads(self.setting("form", "{}")))
 
-    def connect(self, raw, drive):
+    def connect(self, raw, drive, *, downloads=False):
+        if type(drive) is not bool or type(downloads) is not bool or (downloads and not drive):
+            raise ValueError("Choose Drive access before enabling file downloads.")
         config = google_api.parse_credentials(raw) if raw else self.auth()['client']
-        token = google_api.authorize(config, drive)
+        token = google_api.authorize(config, drive, downloads=downloads)
         sealed = protect(json.dumps(dict(client=config, refresh=token)).encode())
         with closing(self.db()) as db:
             db.execute("BEGIN")
-            db.executemany("INSERT OR REPLACE INTO settings VALUES (?,?)", [('auth', sealed), ('drive', drive)])
+            db.executemany("INSERT OR REPLACE INTO settings VALUES (?,?)",
+                           [('auth', sealed), ('drive', drive), ('downloads', downloads)])
             self._clear_reports(db)
             db.commit()
         return self.info()
 
-    @staticmethod
-    def _clear_reports(db):
+    def _clear_reports(self, db):
+        self._batch_snapshot = None
         db.execute("DELETE FROM organized")
         db.execute("DELETE FROM reports")
         db.execute("DELETE FROM decisions")
@@ -299,7 +304,7 @@ class Library:
             db.execute("BEGIN")
             self._clear_reports(db)
             if disconnect:
-                db.execute("DELETE FROM settings WHERE key IN ('auth','drive')")
+                db.execute("DELETE FROM settings WHERE key IN ('auth','drive','downloads')")
             db.commit()
         return self.info()
 
@@ -363,7 +368,9 @@ class Library:
                 files = listed_files(filenames)
             else:
                 files = local_files(folder)
-            if not files:
+            # A successfully enumerated, empty target is useful for starting a new
+            # playlist collection. Incomplete scans and filename lists still fail.
+            if not files and not (form.get("batch") is True and location != "names" and isinstance(files, MediaFiles)):
                 raise ValueError("No supported media files found. Check your folder or filename list and try again. No tracks were marked missing.")
             for url in urls:
                 tracks.extend(public_playlist.playlist(url) if source == "public" else google_api.playlist(token, url))
@@ -385,6 +392,8 @@ class Library:
                          sorted(x['id'] for x in match['candidates']))
             rows.append(dict(**track, **match, key=key))
         info = dict(name=name, created=int(time.time()), fileCount=len(files), demo=demo, rows=rows)
+        if form.get("library") == "drive":
+            info["driveFolder"] = form["folder"]
         if isinstance(files, MediaFiles):
             info["subfolderCount"] = files.subfolder_count
             if form.get("library") == "local":
@@ -423,6 +432,26 @@ class Library:
                            candidates=[f for f in row['candidates'] if f['id'] == pick])
         return report
 
+    def batch_row(self, report_id, index):
+        """Read a scanned match, never a local copy substituted into a displayed report."""
+        if type(report_id) is not int or not 0 < report_id < 2**63 or type(index) is not int or index < 0:
+            raise ValueError("Choose a track from an existing scan.")
+        with closing(self.db()) as db:
+            # Writes are serialized by AppServer. Reuse one snapshot while processing
+            # a queue, but honor removed reports and changed match decisions each time.
+            if not db.execute("SELECT 1 FROM reports WHERE id=? AND created>=?",
+                              (report_id, int(time.time()) - 28*86400)).fetchone():
+                raise ValueError("This scan has expired. Check the playlist again.")
+            if not self._batch_snapshot or self._batch_snapshot[0] != report_id:
+                raw = db.execute("SELECT payload FROM reports WHERE id=?", (report_id,)).fetchone()
+                self._batch_snapshot = (report_id, json.loads(raw[0]))
+            report = self._batch_snapshot[1]
+            if index >= len(report["rows"]):
+                raise ValueError("Choose a track from this playlist.")
+            row = report["rows"][index]
+            choices = dict(db.execute("SELECT key,pick FROM decisions WHERE key=?", (row["key"],)))
+            return self.apply({"rows": [row]}, choices)["rows"][0], "driveFolder" in report
+
     def record_copy(self, report_id, position, path):
         """Record only paths returned by a successful local export."""
         path = Path(path)
@@ -452,7 +481,7 @@ class Library:
             if not result.get("localFolder") or not path.is_relative_to(result["localFolder"]):
                 extra.add(path)
             if row["status"] in ("missing", "review"):
-                row.update(status="found", reason="Needle verified the organized copy on this PC.",
+                row.update(scanStatus=row["status"], status="found", reason="Needle verified the organized copy on this PC.",
                            candidates=[dict(id=digest(name.casefold()), path=name, name=path.name, url="")])
                 row.pop("manual", None)
         result["fileCount"] += len(extra)
@@ -500,6 +529,7 @@ class Library:
                 rows.append(dict(**track, **match, key=key))
             report.update(rows=rows, fileCount=len(files), subfolderCount=files.subfolder_count)
             db.execute("UPDATE reports SET payload=? WHERE id=?", (json.dumps(report), report_id))
+            self._batch_snapshot = None
         return dict(signature=signature, report=self.report(report_id))
 
     def report(self, report_id, decision=None):
