@@ -21,6 +21,21 @@ _NETWORK = threading.Lock()
 _INITIAL = re.compile(r"""(?:\bytInitialData|window\[['"]ytInitialData['"]\])\s*=\s*(?=\{)""")
 _VERSION = re.compile(r'"INNERTUBE_(?:CONTEXT_)?CLIENT_VERSION"\s*:\s*"([0-9.]{1,48})"')
 _FALLBACK = "Use Paste list to import the track names instead."
+_VIDEOS = {"playlistVideoRenderer", "lockupViewModel", "richItemRenderer"}
+_CURSORS = {"continuationItemRenderer", "continuationItemViewModel"}
+
+
+class PlaylistError(ValueError):
+    """Report only a safe diagnosis and the validated playlist ID to the UI."""
+
+    def __init__(self, playlist_id, detail):
+        self.playlist_id = playlist_id
+        super().__init__(detail + " " + _FALLBACK)
+
+
+class _ResponseError(ValueError):
+    def __init__(self, status):
+        self.status = status
 
 
 # urllib's timeout applies separately to each address and socket operation.
@@ -39,7 +54,7 @@ def _open(request, until):
             return response.read(_MAX_BYTES + 1)
     except HTTPError as error:
         error.close()
-        raise ValueError from None
+        raise _ResponseError(error.code) from None
     finally:
         _NETWORK.release()
 
@@ -67,7 +82,10 @@ def _read(request, deadline):
 
 
 def _text(value):
-    return (value.get("simpleText") or "".join(run["text"] for run in value.get("runs", []))).strip()
+    if isinstance(value, str):
+        return value.strip()
+    return (value.get("simpleText") or value.get("content") or
+            "".join(run["text"] for run in value.get("runs", []))).strip()
 
 
 def duration(item):
@@ -82,6 +100,39 @@ def duration(item):
     return {"durationSeconds": seconds} if seconds else {}
 
 
+def _lockup(item):
+    """Map a modern video card to the same fields used by playlistVideoRenderer."""
+    if item.get("contentType") != "LOCKUP_CONTENT_TYPE_VIDEO":
+        raise ValueError
+    model = item["metadata"]["lockupMetadataViewModel"]
+    rows = model.get("metadata", {}).get("contentMetadataViewModel", {}).get("metadataRows", [])
+    parts = rows[0].get("metadataParts", []) if rows else []
+    channel = parts[0].get("text", {}) if parts else {}
+    tap = item.get("rendererContext", {}).get("commandContext", {}).get("onTap", {})
+    endpoint = tap.get("innertubeCommand", {})
+    video = dict(videoId=item.get("contentId"), title=model.get("title", {}), shortBylineText=channel,
+                 navigationEndpoint=endpoint, isPlayable=item.get("isPlayable", True))
+    image = item.get("contentImage", {}).get("thumbnailViewModel", {})
+    for overlay in image.get("overlays", []):
+        for badge in overlay.get("thumbnailBottomOverlayViewModel", {}).get("badges", []):
+            label = badge.get("thumbnailBadgeViewModel", {}).get("text")
+            if label and (seconds := keywords.duration_seconds(_text(label))):
+                video["lengthSeconds"] = seconds
+                return video
+    return video
+
+
+def _video(row):
+    if "richItemRenderer" in row:
+        row = row["richItemRenderer"]["content"]
+        if "reelItemRenderer" in row:
+            reel = row["reelItemRenderer"]
+            return dict(reel, title=reel.get("headline", {}))
+    if "lockupViewModel" in row:
+        return _lockup(row["lockupViewModel"])
+    return row["playlistVideoRenderer"]
+
+
 def _track(item, playlist_id, number):
     watch = item.get("navigationEndpoint", {}).get("watchEndpoint", {})
     if watch.get("playlistId", playlist_id) != playlist_id:
@@ -94,7 +145,7 @@ def _track(item, playlist_id, number):
     video_id = item.get("videoId") or ""
     if (not title and not video_id) or len(title) + len(channel) > 512:
         raise ValueError
-    if video_id and not google_api._ID.fullmatch(video_id):
+    if watch.get("videoId", video_id) != video_id or (video_id and not google_api._ID.fullmatch(video_id)):
         raise ValueError
     return dict(title=title or "Unavailable video", videoId=video_id, channel=channel, **duration(item),
                 artist=channel.removesuffix(" - Topic") if channel.endswith(" - Topic") else "",
@@ -102,7 +153,7 @@ def _track(item, playlist_id, number):
                 title.casefold() in {"private video", "deleted video", "[private video]", "[deleted video]"})
 
 
-def _verify_identity(data, listing, playlist_id):
+def _verify_identity(data, listing, playlist_id, tab):
     # YouTube sometimes identifies the playlist only in the page header or
     # canonical URL. Never infer the identity from recommendations or ads.
     header = data.get("header", {})
@@ -111,11 +162,14 @@ def _verify_identity(data, listing, playlist_id):
     metadata = data.get("metadata", {}).get("playlistMetadataRenderer", {})
     sources = (listing, header.get("playlistHeaderRenderer", {}), modern, model, metadata)
     ids = {source["playlistId"] for source in sources if "playlistId" in source}
+    browse_id = tab.get("endpoint", {}).get("browseEndpoint", {}).get("browseId", "")
+    if browse_id.startswith("VL"):
+        ids.add(browse_id[2:])
     canonical = data.get("microformat", {}).get("microformatDataRenderer", {}).get("urlCanonical")
     if canonical:
         ids.add(google_api._source_id(canonical))
     if ids != {playlist_id}:
-        raise ValueError
+        raise PlaylistError(playlist_id, "Needle could not verify the playlist ID on YouTube’s page.")
     return model
 
 
@@ -133,9 +187,9 @@ def _expected_count(data, model):
             counts.append(part.get("text", {}).get("content", ""))
     totals = set()
     for i, count in enumerate(counts):
-        total = re.fullmatch(r"([0-9,]+)\s*(?:videos?|songs?|tracks?)", count.strip(), re.I)
+        total = re.fullmatch(r"([0-9]+(?:[,\s][0-9]{3})*)\s*(?:videos?|songs?|tracks?)", count.strip(), re.I)
         if total:
-            totals.add(int(total[1].replace(",", "")))
+            totals.add(int(re.sub(r"[,\s]", "", total[1])))
         elif i == 0 and count:
             # Some legacy headers expose only the number in numVideosText.
             totals.add(int(count.replace(",", "")))
@@ -144,14 +198,23 @@ def _expected_count(data, model):
     return totals.pop() if totals else None
 
 
-def _first_page(html, playlist_id):
-    # Decode only the JSON object. Never execute page scripts or follow page links.
-    match = _INITIAL.search(html)
-    if not match:
-        raise ValueError
-    data, _ = json.JSONDecoder().raw_decode(html, match.end())
-    if data.get("alerts") or data.get("error"):
-        raise ValueError
+def _alerts(page, playlist_id, *, allow_hidden=False):
+    """Only an explicit notice about hidden rows is recoverable, never a sign-in error."""
+    if "error" in page:
+        raise PlaylistError(playlist_id, "YouTube returned an error while reading the public playlist.")
+    hidden = False
+    for item in page.get("alerts", []):
+        alert = item.get("alertRenderer") or item.get("alertWithButtonRenderer", {})
+        message = _text(alert.get("text", {})).casefold().rstrip(".")
+        if (allow_hidden and alert.get("type") == "INFO" and
+                message in ("unavailable videos are hidden", "some unavailable videos are hidden")):
+            hidden = True
+        else:
+            raise PlaylistError(playlist_id, "YouTube flagged this playlist as unavailable or incomplete.")
+    return hidden
+
+
+def _listing(data, playlist_id):
     contents = data["contents"]
     browse = contents.get("twoColumnBrowseResultsRenderer") or contents["singleColumnBrowseResultsRenderer"]
     lists = []
@@ -159,64 +222,154 @@ def _first_page(html, playlist_id):
         page = tab.get("tabRenderer", {})
         if page.get("selected") is False:
             continue
+        # Only the video section's own continuation belongs to the playlist.
+        # A sibling continuation at the section-list level can load other content.
         for section in page.get("content", {}).get("sectionListRenderer", {}).get("contents", []):
-            for item in section.get("itemSectionRenderer", {}).get("contents", []):
-                if "playlistVideoListRenderer" in item:
-                    lists.append(item["playlistVideoListRenderer"])
-    listing, = lists
+            group = section.get("itemSectionRenderer", {})
+            items = group.get("contents", [])
+            if any(_VIDEOS.intersection(item) for item in items):
+                lists.append((group, page, True))
+            else:
+                for item in items:
+                    if "playlistVideoListRenderer" in item:
+                        lists.append((item["playlistVideoListRenderer"], page, False))
+    if len(lists) != 1:
+        raise PlaylistError(playlist_id, "Needle could not identify a single track list on this YouTube page.")
+    listing, tab, direct = lists[0]
+    model = _verify_identity(data, listing, playlist_id, tab)
+    total = _expected_count(data, model)
+    rows = _rows(listing)
+    if direct and total is None and "playlistId" not in listing:
+        # A page can also contain unrelated video cards. Without a count,
+        # require the video endpoints to reference this exact playlist.
+        for row in rows:
+            if _VIDEOS.intersection(row):
+                watch = _video(row).get("navigationEndpoint", {}).get("watchEndpoint", {})
+                if watch.get("playlistId") != playlist_id:
+                    raise PlaylistError(playlist_id, "YouTube did not identify which videos belong to the playlist.")
+    return rows, total
+
+
+def _rows(listing):
+    rows = listing["contents"]
     if listing.get("continuations"):
-        raise ValueError
-    model = _verify_identity(data, listing, playlist_id)
-    return listing["contents"], _expected_count(data, model)
+        # Older playlist sections store their next-page token beside the rows.
+        continuation, = listing["continuations"]
+        token = continuation["nextContinuationData"]["continuation"]
+        rows = [*rows, {"continuationItemRenderer": {"continuationEndpoint": {
+            "continuationCommand": {"token": token}}}}]
+    return rows
 
 
-def _next_page(cursor, version, deadline):
-    # Only use an anonymous next-page cursor for the fixed playlist browse endpoint.
-    body = {"context": {"client": {"clientName": "WEB", "clientVersion": version, "hl": "en"}},
-            "continuation": cursor}
+def _browse(version, deadline, **fields):
+    body = {"context": {"client": {"clientName": "WEB", "clientVersion": version, "hl": "en"}}, **fields}
     request = Request(_HOST + _BROWSE, data=json.dumps(body).encode(),
                       headers={"Content-Type": "application/json", "Accept": "application/json"})
-    page = json.loads(_read(request, deadline))
-    if page.get("alerts") or page.get("error"):
+    return json.loads(_read(request, deadline))
+
+
+def _first_page(html, playlist_id, version, deadline):
+    # Decode only the JSON object. Never execute page scripts or follow page links.
+    match = _INITIAL.search(html)
+    if not match:
+        raise PlaylistError(playlist_id, "YouTube returned a page without public playlist data.")
+    data, _ = json.JSONDecoder().raw_decode(html, match.end())
+    hidden = _alerts(data, playlist_id, allow_hidden=True)
+    rows, total = _listing(data, playlist_id)
+    if hidden:
+        # Ask the same public playlist for its "Show unavailable videos" view.
+        # Deleted/private slots must be accounted for, never guessed or skipped.
+        if not version:
+            raise PlaylistError(playlist_id, "YouTube hid unavailable entries in this playlist.")
+        expanded = _browse(version, deadline, browseId="VL" + playlist_id, params="wgYCCAA%3D")
+        _alerts(expanded, playlist_id)
+        rows, visible = _listing(expanded, playlist_id)
+        if total is None:
+            total = visible
+        if total is None or (visible is not None and total != visible):
+            raise PlaylistError(playlist_id, "YouTube did not confirm the total including unavailable videos.")
+    return rows, total, hidden
+
+
+def _next_page(cursor, version, deadline, playlist_id):
+    page = _browse(version, deadline, continuation=cursor)
+    _alerts(page, playlist_id)
+    # Unrelated response actions (e.g. tracking updates) are not track pages.
+    pages = []
+    for field in ("onResponseReceivedActions", "onResponseReceivedEndpoints", "onResponseReceivedCommands"):
+        for action in page.get(field, []):
+            if "appendContinuationItemsAction" in action:
+                pages.append(action["appendContinuationItemsAction"]["continuationItems"])
+    continuation = page.get("continuationContents", {}).get("playlistVideoListContinuation")
+    if continuation is not None:
+        if continuation.get("playlistId", playlist_id) != playlist_id:
+            raise ValueError
+        pages.append(_rows(continuation))
+    rows, = pages
+    return rows
+
+
+def _cursor(row):
+    # Never use a URL from the page. Only extract one unambiguous browse token.
+    if "continuationItemViewModel" in row:
+        wrapper = row["continuationItemViewModel"]["continuationCommand"]
+        endpoint = wrapper["innertubeCommand"]
+    else:
+        wrapper = {}
+        endpoint = row["continuationItemRenderer"]["continuationEndpoint"]
+    commands = endpoint.get("commandExecutorCommand", {}).get("commands", [])
+    tokens = []
+    for command in (wrapper, endpoint, *commands):
+        if "continuationCommand" not in command and command is not endpoint and command is not wrapper:
+            continue
+        meta = command.get("commandMetadata", {}).get("webCommandMetadata", {})
+        if meta.get("apiUrl", _BROWSE) != _BROWSE:
+            raise ValueError
+        if "continuationCommand" in command:
+            tokens.append(command["continuationCommand"]["token"])
+    token, = tokens
+    if not isinstance(token, str) or not token.strip() or len(token) > 16384:
         raise ValueError
-    action, = page.get("onResponseReceivedActions") or page["onResponseReceivedEndpoints"]
-    return action["appendContinuationItemsAction"]["continuationItems"]
+    return token
 
 
 def _collect(playlist_id):
     deadline = time.monotonic() + 90
     params = urlencode({"list": playlist_id, "hl": "en"})
-    request = Request(_HOST + "/playlist?" + params, headers={"Accept": "text/html"})
+    request = Request(_HOST + "/playlist?" + params, headers={"Accept": "text/html", "Accept-Language": "en"})
     html = _read(request, deadline)
-    rows, total = _first_page(html, playlist_id)
-    version = _VERSION.search(html)
+    match = _VERSION.search(html)
+    version = match[1] if match else None
+    rows, total, hidden = _first_page(html, playlist_id, version, deadline)
+    if total is not None and total > 10000:
+        raise PlaylistError(playlist_id, "The playlist exceeds Needle’s limit of 10,000 tracks.")
     tracks = []
     seen = set()
     while True:
         cursor = None
         if not isinstance(rows, list) or not rows:
-            raise ValueError
+            raise PlaylistError(playlist_id, f"YouTube returned no more tracks after {len(tracks)} entries.")
         for i, row in enumerate(rows):
-            if "playlistVideoRenderer" in row:
-                if "continuationItemRenderer" in row or len(tracks) >= 10000:
-                    raise ValueError
-                tracks.append(_track(row["playlistVideoRenderer"], playlist_id, len(tracks) + 1))
+            if not isinstance(row, dict) or len((_VIDEOS | _CURSORS).intersection(row)) != 1:
+                raise ValueError
+            if _VIDEOS.intersection(row):
+                if len(tracks) >= 10000:
+                    raise PlaylistError(playlist_id, "The playlist exceeds Needle’s limit of 10,000 tracks.")
+                tracks.append(_track(_video(row), playlist_id, len(tracks) + 1))
             else:
-                endpoint = row["continuationItemRenderer"]["continuationEndpoint"]
-                path = endpoint["commandMetadata"]["webCommandMetadata"]["apiUrl"]
-                if not i or i != len(rows) - 1 or path != _BROWSE:
+                if not i or i != len(rows) - 1:
                     raise ValueError
-                cursor = endpoint["continuationCommand"]["token"]
-                if not isinstance(cursor, str) or not 0 < len(cursor) <= 16384:
-                    raise ValueError
+                cursor = _cursor(row)
         if cursor is None:
             if total is not None and total != len(tracks):
-                raise ValueError
+                raise PlaylistError(playlist_id, f"YouTube listed {total} tracks but returned {len(tracks)}.")
+            if hidden and not any(track["unavailable"] for track in tracks):
+                raise PlaylistError(playlist_id, "YouTube still hid unavailable entries in this playlist.")
             return tracks
         if not version or cursor in seen or len(seen) >= 99:
-            raise ValueError
+            raise PlaylistError(playlist_id, f"YouTube did not provide a usable next page after {len(tracks)} tracks.")
         seen.add(cursor)
-        rows = _next_page(cursor, version[1], deadline)
+        rows = _next_page(cursor, version, deadline, playlist_id)
 
 
 def playlist(url: str) -> list[dict]:
@@ -224,8 +377,14 @@ def playlist(url: str) -> list[dict]:
     playlist_id = google_api._source_id(url)
     try:
         return _collect(playlist_id)
+    except PlaylistError:
+        raise
+    except _ResponseError as error:
+        detail = f"YouTube did not serve the public playlist (HTTP {error.status})."
+    except TimeoutError:
+        detail = "YouTube took too long to return the playlist. Try again."
     except (OSError, HTTPException):
-        raise ValueError("Could not reach YouTube. Check your connection or try again. " + _FALLBACK) from None
+        detail = "Could not reach YouTube. Check your connection or try again."
     except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
-        pass
-    raise ValueError("YouTube did not show the full playlist without signing in. " + _FALLBACK)
+        detail = "Needle could not verify the order or format of all YouTube playlist entries."
+    raise PlaylistError(playlist_id, detail) from None

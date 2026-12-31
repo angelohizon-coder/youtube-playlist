@@ -85,6 +85,56 @@ class PublicPlaylistTests(unittest.TestCase):
         self.assertEqual(row["artist"], "")
         self.assertEqual(row["channel"], "Example channel")
 
+    def test_music_share_link_escapes_never_change_the_trailing_underscore(self):
+        base = "https://music.youtube.com/playlist?list=PL-mix_"
+        shared = base + "&si=private&drli=1"
+        escaped = base + r"\&si=private\&drli=1"
+        for url in (base, shared, escaped, shared.replace("_", r"\_"), f"[{shared}]({escaped})"):
+            self.assertEqual(public.google_api._source_id(url), "PL-mix_")
+        with self.assertRaises(ValueError):
+            public.playlist(shared + "&list=other")
+        self.open.assert_not_called()
+
+    def test_hidden_slots_use_verified_public_placeholders_only(self):
+        alert = {"alertWithButtonRenderer": {"type": "INFO", "text": {"simpleText": "Unavailable videos are hidden"}}}
+        initial = page([track()], count=2, alerts=[alert])
+        def expanded(rows, count=2, playlist_id="PL-test"):
+            return page(rows, count, playlist_id).split("ytInitialData = ")[1].split(";</script>")[0]
+        self.respond(initial, expanded([track(), track(2, title={"simpleText": "[Private video]"}, videoId="")]))
+        result = public.playlist("PL-test")
+        self.assertEqual([row["unavailable"] for row in result], [False, True])
+        second = self.open.call_args.args[0]
+        self.assertEqual(second.full_url, "https://www.youtube.com/youtubei/v1/browse")
+        self.assertEqual(json.loads(second.data)["browseId"], "VLPL-test")
+        for response in (expanded([track()]), expanded([track()], 1), expanded([track(), track(2)]),
+                         expanded([track(), track(2)], playlist_id="wrong")):
+            self.respond(initial, response)
+            with self.assertRaises(public.PlaylistError):
+                public.playlist("PL-test")
+
+    def test_only_one_video_append_action_may_supply_a_continuation_page(self):
+        payload = json.loads(continuation([track(2)]))
+        actions = payload["onResponseReceivedActions"]
+        actions.insert(0, {"updateTrackingAction": {}})
+        self.respond(page([track(), cursor()], 2), json.dumps(payload))
+        self.assertEqual(len(public.playlist("PL-test")), 2)
+        actions.append(actions[-1])
+        self.respond(page([track(), cursor()], 2), json.dumps(payload))
+        with self.assertRaises(public.PlaylistError):
+            public.playlist("PL-test")
+
+    def test_legacy_separate_next_page_tokens_and_continuation_contents(self):
+        start, obj = page([track()], 2).split("ytInitialData = ")
+        data = json.loads(obj.split(";</script>")[0])
+        tab = data["contents"]["twoColumnBrowseResultsRenderer"]["tabs"][0]["tabRenderer"]
+        group = tab["content"]["sectionListRenderer"]["contents"][0]["itemSectionRenderer"]
+        listing = group["contents"][0]["playlistVideoListRenderer"]
+        listing["continuations"] = [{"nextContinuationData": {"continuation": "only-token"}}]
+        response = {"continuationContents": {"playlistVideoListContinuation": {"contents": [track(2)]}}}
+        self.respond(start + "ytInitialData = " + json.dumps(data) + ";</script>", json.dumps(response))
+        self.assertEqual(len(public.playlist("PL-test")), 2)
+        self.assertEqual(json.loads(self.open.call_args.args[0].data)["continuation"], "only-token")
+
     def test_modern_playlist_identity_when_renderer_omits_id(self):
         model = {"playlistId": "PL-test", "metadata": {"contentMetadataViewModel": {"metadataRows": [
             {"metadataParts": [{"text": {"content": "1 video"}}, {"text": {"content": "7 views"}}]}

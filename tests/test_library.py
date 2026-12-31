@@ -347,6 +347,22 @@ class LocalAPITests(Workspace):
             data = response.read()
             return response.status, json.loads(data) if method == "POST" else data
 
+    def test_only_unverified_public_playlists_offer_recovery_without_saving_a_report(self):
+        form = dict(self.form, source="public", library="names", filenames="Harbor.mp3",
+                    link="https://music.youtube.com/playlist?list=PL-demo_&si=discard&drli=1")
+        with patch.object(library.public_playlist, "_read", side_effect=TimeoutError):
+            code, response = self.request("/api/scan", form)
+        self.assertEqual(code, 400)
+        self.assertTrue(response["playlistError"])
+        self.assertEqual(response["playlistId"], "PL-demo_")
+        self.assertIn("too long", response["error"])
+        self.assertNotIn("discard", str(response))
+        self.assertEqual(self.request("/api/state")[1]["history"], [])
+        for invalid in [dict(form, link="https://example.invalid/?list=PL-demo_"), dict(form, filenames="")]:
+            code, response = self.request("/api/scan", invalid)
+            self.assertEqual(code, 400)
+            self.assertNotIn("playlistError", response)
+
     def test_dashboard_and_session_boundaries(self):
         (self.home / "sibling.js").write_text("Private fixture", encoding="utf-8")
         self.assertEqual(self.request("/", method="GET"), (200, b"Fixture"))

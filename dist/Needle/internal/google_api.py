@@ -229,6 +229,11 @@ def playlists(token: str) -> list[dict]:
 def _source_id(value: str, drive=False) -> str:
     """Extract the opaque ID locally. No user-supplied URL is requested."""
     value = value.strip()
+    if not drive:
+        # Links copied as Markdown can escape both a trailing underscore in
+        # the playlist ID and the ampersands before share parameters.
+        link = re.fullmatch(r"\[[^\]]*\]\((https?://[^()\s]+)\)", value, re.I)
+        value = (link[1] if link else value).replace(r"\_", "_").replace(r"\&", "&")
     if _ID.fullmatch(value):
         return value
     if drive and not value:
@@ -236,7 +241,7 @@ def _source_id(value: str, drive=False) -> str:
     try:
         url = urlsplit(value if "://" in value else "https://" + value)
         if url.scheme in ("https", "http") and not url.username:
-            params = parse_qs(url.query)
+            params = parse_qs(url.query, keep_blank_values=not drive)
             if drive and url.netloc.lower() == "drive.google.com":
                 if re.fullmatch(r"/drive/(?:u/\d+/)?my-drive/?", url.path):
                     return "root"
@@ -247,7 +252,8 @@ def _source_id(value: str, drive=False) -> str:
                     value = params.get("id", [""])[0]
             elif not drive and url.netloc.lower() in (
                     "youtube.com", "www.youtube.com", "music.youtube.com", "m.youtube.com", "youtu.be"):
-                value = params.get("list", [""])[0]
+                ids = params.get("list", [])
+                value = ids[0] if len(ids) == 1 else ""
             if _ID.fullmatch(value):
                 return value
     except ValueError:

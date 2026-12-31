@@ -1,7 +1,7 @@
 import {useEffect, useRef, useState, type ClipboardEvent, type ReactNode} from 'react'
 import {createRoot} from 'react-dom/client'
 import {ArrowRight,ArrowUpRight,AudioLines,ChevronRight,Computer,FileUp,FolderOpen,History,Link2,ListMusic,LoaderCircle,LockKeyhole,Moon,Play,Power,Settings2,Sun,TriangleAlert,X} from 'lucide-react'
-import {external,request,type Report,type Info,type Song,type ScanForm} from './api'
+import {external,PlaylistReadError,request,type Report,type Info,type Song,type ScanForm} from './api'
 import {RecordArt,ServiceIcon} from './art'
 import {copiedPlaylist} from './playlistPaste'
 import {droppedFiles} from './drop'
@@ -17,6 +17,7 @@ const initial:ScanForm={source:'text',library:'local',link:'',text:'',folder:'',
 const start:Info={connected:false,drive:false,downloads:false,dark:false,history:[],form:{}}
 type View='convert'|'batch'|'scan'
 const fmt=(time:number)=>new Date(time*1000).toLocaleString(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})
+const openPlaylist=(id?:string)=>id&&<a {...external} href={'https://www.youtube.com/playlist?list='+id}>Open playlist<ArrowUpRight/></a>
 
 function Modal({title,children,close,locked}:{title:string;children:ReactNode;close:()=>void;locked:boolean}){
  const ref=useRef<HTMLDialogElement>(null)
@@ -41,7 +42,9 @@ function App(){
  const [dialog,setDialog]=useState<Dialog>(null)
  const [busy,setBusy]=useState('')
  const [converting,setConverting]=useState(false)
- const [error,setError]=useState('')
+ const [error,setError]=useState<string|PlaylistReadError>('')
+ const [pasteNote,setPasteNote]=useState<{message:string;id?:string}>()
+ const recovery=error instanceof PlaylistReadError&&form.source==='public'&&form.link===error.link?error:undefined
  const [dark,setDark]=useState(false)
  const [config,setConfig]=useState('')
  const [drive,setDrive]=useState(true)
@@ -52,6 +55,8 @@ function App(){
  const [reportPage,setReportPage]=useState(0)
  const [dragging,setDragging]=useState(false)
  const upload=useRef<HTMLInputElement>(null)
+ const titles=useRef<HTMLTextAreaElement>(null)
+ const recoveryPanel=useRef<HTMLDivElement>(null)
  const namesFile=useRef<HTMLInputElement>(null)
  const creds=useRef<HTMLInputElement>(null)
  useEffect(()=>{
@@ -67,11 +72,16 @@ function App(){
     return ()=>clearInterval(timer)
  },[done])
  useEffect(()=>{document.documentElement.dataset.theme=dark?'dark':'light'},[dark])
- const update=(piece:Partial<ScanForm>)=>{setError('');setForm(old=>({...old,...piece}))}
+ useEffect(()=>{if(recovery)recoveryPanel.current?.scrollIntoView({block:'nearest'})},[recovery])
+ const update=(piece:Partial<ScanForm>)=>{
+   setError('')
+   if(piece.text!==undefined||piece.source)setPasteNote(undefined)
+   setForm(old=>({...old,...piece}))
+ }
  const locked=!!busy||converting||!ready
  function navigate(next:View,link=''){
    if(locked)return
-   setReport(null);setError('');setView(next)
+   setReport(null);setError('');setPasteNote(undefined);setView(next)
    if(next==='convert'&&link)setTrackLink(old=>({url:link,revision:old.revision+1}))
    if(next==='scan'&&!info.drive&&form.library==='drive')update({library:'local',folder:''})
    if(next==='batch'&&(!batch||link))update({source:'public',link:link||form.link,name:'',
@@ -87,12 +97,12 @@ function App(){
  async function run(label:string,fn:()=>Promise<void>){
    if(busy)return
    setBusy(label);setError('')
-   try{await fn()}catch(e){setError((e as Error).message)}finally{setBusy('')}
+   try{await fn()}catch(e){setError(e instanceof PlaylistReadError?e:(e as Error).message)}finally{setBusy('')}
  }
  const usesAccount=form.source==='youtube'||form.library==='drive'
- const scan=(demo=false)=>run(demo?'Preparing sample…':'Comparing tracks and filenames…',async()=>{
+ const scan=(demo=false,source=form.source)=>run(demo?'Preparing sample…':'Comparing tracks and filenames…',async()=>{
    const result=await request<Report>('scan',demo?{demo}:{
-     ...form,batch,text:form.source==='text'?form.text:'',link:form.source==='text'?'':form.link,
+     ...form,source,batch,text:source==='text'?form.text:'',link:source==='text'?'':form.link,
      filenames:form.library==='names'?form.filenames:'',folder:form.library==='names'?'':form.folder
    })
    setReport(result);setReportPage(p=>p+1)
@@ -103,6 +113,16 @@ function App(){
    setOptions(await request('playlists'))
    show('list')
  })
+ function pasteInstead(){
+   update({source:'text',name:''})
+   setPasteNote({message:'Copy the song rows from YouTube and paste them here. You can paste in batches.',id:recovery?.playlistId})
+   requestAnimationFrame(()=>{
+     const field=titles.current
+     if(!field)return
+     field.focus()
+     field.setSelectionRange(field.value.length,field.value.length)
+   })
+ }
  function pasteTracks(event:ClipboardEvent<HTMLTextAreaElement>){
    const tracks=copiedPlaylist(event.clipboardData.getData('text/html'))
    if(!tracks.length)return
@@ -112,6 +132,7 @@ function App(){
    const after=input.value.slice(input.selectionEnd)
    const insert=(before&&!before.endsWith('\n')?'\n':'')+tracks.join('\n')+(after&&!after.startsWith('\n')?'\n':'')
    update({text:before+insert+after,name:''})
+   setPasteNote({message:`Pasted ${tracks.length} ${tracks.length===1?'track':'tracks'}. Check the list against YouTube and add any missing rows.`})
    const pos=before.length+insert.length
    requestAnimationFrame(()=>input.setSelectionRange(pos,pos))
  }
@@ -127,11 +148,11 @@ function App(){
    })
  }
  const panel=<> {busy&&<div className="notice" role="status"><LoaderCircle className="spin"/>{busy}</div>}
-  {error&&<div className="notice warn" role="alert"><TriangleAlert/><span>{error}</span></div>}</>
+  {typeof error==='string'&&error&&<div className="notice warn" role="alert"><TriangleAlert/><span>{error}</span></div>}</>
  const close=()=>show(null)
  const clear=(disconnect:boolean)=>run('Clearing local data…',async()=>{
     if(!confirm('Erase saved scans, choices, searches, aliases and inputs on this PC'+(disconnect?' and remove the saved Google sign-in?':'?')))return
-    setInfo(await request('clear',{disconnect}));setForm(initial);setReport(null);setSong(null);setOptions([]);close()
+    setInfo(await request('clear',{disconnect}));setForm(initial);setPasteNote(undefined);setReport(null);setSong(null);setOptions([]);close()
     setTrackLink(old=>({url:'',revision:old.revision+1}))
  })
  if(done)return <main className="goodbye"><img src="/needle.svg" width="48"/><h1>Needle has closed.</h1><p>You can close this tab.</p></main>
@@ -182,13 +203,21 @@ function App(){
       {form.source!=='text'?<>
        <label className="srOnly" htmlFor="url">Playlist link</label>
        <div className="field"><Link2/><textarea rows={1} id="url" value={form.link} placeholder={batch?'YouTube or YouTube Music playlist link':'Paste one or more playlist links'} onChange={e=>update({link:e.target.value,name:''})}/></div>
-       {form.source==='youtube'?<button className="text" onClick={chooseList} disabled={!!busy}><ListMusic/>Choose from my playlists<ChevronRight/></button>:
+       {recovery?<div ref={recoveryPanel} className="playlistRecovery">
+        <div className="row" role="alert"><TriangleAlert/><span>{recovery.message}</span></div>
+        <div className="controls">
+         <button className="outline" disabled={locked} onClick={pasteInstead}>Paste tracks instead</button>
+         {openPlaylist(recovery.playlistId)}
+         {info.connected&&<button className="text" disabled={locked} onClick={()=>{update({source:'youtube'});void scan(false,'youtube')}}>Try My account</button>}
+        </div>
+       </div>:form.source==='youtube'?<button className="text" onClick={chooseList} disabled={!!busy}><ListMusic/>Choose from my playlists<ChevronRight/></button>:
         /^(?:https?:\/\/)?(?:(?:www\.|music\.|m\.)?youtube\.com\/(?:watch\?|shorts\/|live\/|embed\/)|youtu\.be\/)\S+$/i.test(form.link.trim())&&!/[?&]list=/.test(form.link)?
          <button className="text" onClick={()=>navigate('convert',form.link.trim())}>Convert this track<ArrowRight/></button>:
          <p className="hint">Public or unlisted playlists. For private playlists, use Paste list.</p>}
       </>:<>
        <label className="srOnly" htmlFor="titles">One track per line</label>
-       <textarea id="titles" placeholder="Paste tracks from YouTube or YouTube Music, one per line" value={form.text} onPaste={pasteTracks} onChange={e=>update({text:e.target.value,name:''})}/>
+       <textarea ref={titles} id="titles" aria-describedby={pasteNote?'pasteNote':undefined} placeholder="Paste tracks from YouTube or YouTube Music, one per line" value={form.text} onPaste={pasteTracks} onChange={e=>update({text:e.target.value,name:''})}/>
+       {pasteNote&&<div id="pasteNote" role="status" className="hint"><span>{pasteNote.message}</span>{openPlaylist(pasteNote.id)}</div>}
        <input ref={upload} hidden type="file" accept=".csv,.tsv,.txt" onChange={e=>read(e.currentTarget)}/>
        <div className="row between subActions">
         <button className="text" onClick={()=>upload.current?.click()}><FileUp/>Import TXT, CSV or TSV</button>
@@ -248,7 +277,7 @@ function App(){
        setReport(await request('report',{id:h.id}));setReportPage(p=>p+1);window.scrollTo(0,0)
      })}><ListMusic/><b>{h.name}</b><span>{h.total} tracks · {h.missing} missing</span><time>{fmt(h.created)}</time><ChevronRight/></button>)}
    </section>}
-   <footer className="row between"><span>Needle 1.8.0</span><button className="text" disabled={!!busy||converting} onClick={()=>show('quit')}><Power/>Quit Needle</button></footer>
+   <footer className="row between"><span>Needle 1.8.1</span><button className="text" disabled={!!busy||converting} onClick={()=>show('quit')}><Power/>Quit Needle</button></footer>
   </main>
   {dialog&&<Modal title={{connect:'Connect Google',settings:'Settings',list:'Your playlists',song:song?.status==='missing'?'Find releases':'Track details',quit:'Quit Needle?'}[dialog]} locked={!!busy||converting} close={close}>
     {dialog==='connect'&&<>

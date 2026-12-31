@@ -16,6 +16,7 @@ import discovery
 import enrichment
 import google_api
 import organizer
+import public_playlist
 import releases
 import studio
 import youtube_search
@@ -212,6 +213,8 @@ class Handler(BaseHTTPRequestHandler):
             if action in ('studioPlay', 'studioCover'):
                 return self.respond(200, *result)
             self.respond(200, result)
+        except public_playlist.PlaylistError as exc:
+            self.respond(400, dict(error=str(exc), playlistError=True, playlistId=exc.playlist_id))
         except (ValueError, csv.Error) as exc:
             self.respond(400, {'error': str(exc)})
         except (OSError, sqlite3.Error):

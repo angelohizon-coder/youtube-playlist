@@ -17,12 +17,13 @@ const empty:Tags={title:'',artist:'',album:''}
 
 function playlistLink(link:string){
  try{
-  const url=new URL(link.includes('://')?link:'https://'+link)
-  const id=url.searchParams.get('list')
-  if(!id||!/^[\w-]{1,256}$/.test(id)||!/^https?:$/.test(url.protocol)||url.username||url.password||url.port)return
+  const pasted=(link.match(/^\[[^\]]*\]\((https?:\/\/[^()\s]+)\)$/i)?.[1]||link).replace(/\\([_&])/g,'$1')
+  const url=new URL(pasted.includes('://')?pasted:'https://'+pasted)
+  const ids=url.searchParams.getAll('list'),id=ids[0]
+  if(ids.length!==1||!/^[\w-]{1,256}$/.test(id)||!/^https?:$/.test(url.protocol)||url.username||url.password||url.port)return
   if(!/^(?:(?:www\.|music\.|m\.)?youtube\.com|youtu\.be)$/.test(url.hostname))return
   const only=url.pathname==='/playlist'&&url.hostname!=='youtu.be'
-  return {only,url:only?link:'https://www.youtube.com/playlist?list='+id}
+  return {only,url:(only&&url.hostname==='music.youtube.com'?'https://music.youtube.com':'https://www.youtube.com')+'/playlist?list='+id}
  }catch{return}
 }
 
@@ -88,12 +89,12 @@ export function Convert({initial,visible,disabled,lock,playlist}:Props){
    <input ref={input} type="text" inputMode="url" id="songLink" maxLength={4096} value={value}
      aria-describedby="linkPurpose" autoComplete="off" spellCheck={false} placeholder="Paste a song or video link"
      onChange={e=>change(e.target.value)} disabled={busy}
-     onKeyDown={e=>{if(e.key==='Enter'&&url&&!e.nativeEvent.isComposing){if(list)playlist(url);else void run('details')}}}/>
+     onKeyDown={e=>{if(e.key==='Enter'&&url&&!e.nativeEvent.isComposing){if(collection?.only)playlist(collection.url);else void run('details')}}}/>
    {value&&<button className="icon" aria-label="Clear link" disabled={busy} onClick={()=>{change('');input.current?.focus()}}><X/></button>}
   </div>
   <p id="linkPurpose" className="hint">Needle asks YouTube for song details only. Audio comes from your file.</p>
   {collection&&!list&&<button className="text" disabled={busy} onClick={()=>playlist(collection.url)}>Use whole playlist<ArrowRight/></button>}
-  {list?<button className="outline toPlaylist" disabled={busy} onClick={()=>playlist(url)}>Check this playlist<ArrowRight/></button>:<>
+  {collection?.only?<button className="outline toPlaylist" disabled={busy} onClick={()=>playlist(collection.url)}>Check this playlist<ArrowRight/></button>:<>
    <fieldset className="formatChoice" disabled={busy}>
     <legend>Output format</legend>
     <div>{(Object.keys(formats) as Format[]).map(id=>

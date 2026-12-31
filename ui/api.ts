@@ -32,13 +32,28 @@ export const external = {target:'_blank',rel:'noreferrer noopener'}
 const secret = location.hash.slice(1) || sessionStorage.getItem('key') || ''
 sessionStorage.setItem('key',secret)
 history.replaceState(null,'',location.pathname)
+export class PlaylistReadError extends Error{
+  readonly playlistId:string
+  constructor(message:string,readonly link:string,id:unknown){
+    super(message)
+    // Never turn a pasted URL, a multi-playlist request or an arbitrary server string into a link.
+    this.playlistId=typeof id==='string'&&/^[A-Za-z0-9_-]{1,256}$/.test(id)&&/^\S+$/.test(link.trim())?id:''
+  }
+}
 export async function request<T>(action:string,body:object={},signal?:AbortSignal):Promise<T>{
   let response:Response
   try{
     response=await fetch('/api/'+action,{method:'POST',headers:{'Content-Type':'application/json','X-Needle':secret},body:JSON.stringify(body),signal})
   }catch{throw new Error('The app has stopped. Double-click Needle.exe to reopen it.')}
   const data=await response.json()
-  if(!response.ok)throw new Error(data.error||'Could not complete that request.')
+  if(!response.ok){
+    const message=data.error||'Could not complete that request.'
+    if(action==='scan'&&response.status===400&&data.playlistError===true&&
+       'source' in body&&body.source==='public'&&'link' in body&&typeof body.link==='string'){
+      throw new PlaylistReadError(message,body.link,data.playlistId)
+    }
+    throw new Error(message)
+  }
   return data
 }
 export const initialOptions:SearchOptions={source:'all',quality:'any'}
