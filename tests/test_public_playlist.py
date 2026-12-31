@@ -46,6 +46,10 @@ def continuation(rows):
     return json.dumps({"onResponseReceivedActions": [action]})
 
 
+def notice(text, kind="INFO"):
+    return {"alertWithButtonRenderer": {"type": kind, "text": {"simpleText": text}}}
+
+
 class PublicPlaylistTests(unittest.TestCase):
     def test_public_playlist_keeps_known_durations_without_video_requests(self):
         self.respond(page([track(lengthSeconds="180"), track(2, lengthText={"simpleText": "2:34"}),
@@ -96,21 +100,104 @@ class PublicPlaylistTests(unittest.TestCase):
         self.open.assert_not_called()
 
     def test_hidden_slots_use_verified_public_placeholders_only(self):
-        alert = {"alertWithButtonRenderer": {"type": "INFO", "text": {"simpleText": "Unavailable videos are hidden"}}}
+        alert = notice("Unavailable videos are hidden")
         initial = page([track()], count=2, alerts=[alert])
         def expanded(rows, count=2, playlist_id="PL-test"):
             return page(rows, count, playlist_id).split("ytInitialData = ")[1].split(";</script>")[0]
         self.respond(initial, expanded([track(), track(2, title={"simpleText": "[Private video]"}, videoId="")]))
         result = public.playlist("PL-test")
         self.assertEqual([row["unavailable"] for row in result], [False, True])
+        self.assertEqual(result.omitted, 0)
         second = self.open.call_args.args[0]
         self.assertEqual(second.full_url, "https://www.youtube.com/youtubei/v1/browse")
         self.assertEqual(json.loads(second.data)["browseId"], "VLPL-test")
         for response in (expanded([track()]), expanded([track()], 1), expanded([track(), track(2)]),
-                         expanded([track(), track(2)], playlist_id="wrong")):
-            self.respond(initial, response)
-            with self.assertRaises(public.PlaylistError):
+                         expanded([track(), track(2, isPlayable=False)], playlist_id="wrong"),
+                         expanded([track(videoId="different"), track(2, isPlayable=False)]),
+                         '{"alerts": [{"alertRenderer": {"type": "ERROR"}}]}', "invalid"):
+            with self.subTest(response=response[:80]):
+                self.respond(initial, response)
+                visible = public.playlist("PL-test")
+                self.assertEqual(visible, result[:1])
+                self.assertEqual(visible.omitted, 1)
+
+    def test_expansion_cannot_replace_visible_repeats_with_unavailable_tracks(self):
+        initial = page([track(), track(2)], count=2, alerts=[notice("1 unavailable video is hidden")])
+        for last_id, omitted in (("fixture", 0), ("different", 1)):
+            with self.subTest(last=last_id):
+                expanded = page([track(), track(2, isPlayable=False, videoId=""), track(3, videoId=last_id)], 3)
+                self.respond(initial, expanded.split("ytInitialData = ")[1].split(";</script>")[0])
+                items = public.playlist("PL-test")
+                self.assertEqual(items.omitted, omitted)
+                self.assertEqual([row["videoId"] for row in items if not row["unavailable"]], ["fixture", "fixture"])
+                self.assertEqual(len(items), 3 - omitted)
+
+    def test_hidden_notice_preserves_visible_pages_order_and_repeats_after_expansion_timeout(self):
+        alert = {"alertRenderer": {"type": "WARNING", "text": {"runs": [
+            {"text": "2\u00a0unavailable "}, {"text": "videos are hidden."}]}}}
+        initial = page([track(), cursor()], count=5, alerts=[alert])
+        last = json.loads(continuation([track(3, videoId="other"), track(5)]))
+        last["alerts"] = [notice("2 unavailable videos are hidden")]
+        with patch.object(public, "_read", side_effect=[initial, TimeoutError(), json.dumps(last)]) as read:
+            items = public.playlist("PL-test")
+        self.assertEqual(items.omitted, 2)
+        self.assertEqual([row["videoId"] for row in items], ["fixture", "other", "fixture"])
+        self.assertEqual(json.loads(read.call_args.args[0].data)["continuation"], "next-page")
+
+    def test_hidden_notice_without_expansion_or_count_never_invents_rows(self):
+        for message, header, omitted in (
+                ("1 unavailable video is hidden", {}, 1),
+                ("One unavailable song is hidden.", {}, 1),
+                ("4 unavailable videos are hidden", {"playlistHeaderRenderer": {"numVideosText": "1"}}, 4),
+                ("Some videos in this playlist are unavailable.", {}, None),
+                ("Unavailable videos are hidden", {"playlistHeaderRenderer": {"numVideosText": "1"}}, None)):
+            with self.subTest(message=message):
+                html = page([track()], header=header, alerts=[notice(message)])
+                self.respond(html.replace("INNERTUBE_CLIENT_VERSION", "other"))
+                items = public.playlist("PL-test")
+                self.assertEqual(len(items), 1)
+                self.assertFalse(items[0]["unavailable"])
+                self.assertEqual(items.omitted, omitted)
+
+    def test_unplayable_entries_with_and_without_titles_are_unavailable(self):
+        self.respond(page([track(isPlayable=False, title={}, videoId=""),
+                           track(2, unplayableText={"simpleText": "Not available"}),
+                           track(3, title={"simpleText": "[Unavailable video]"}),
+                           track(4, title={"simpleText": "Track unavailable"}), track(5)], count=5))
+        items = public.playlist("PL-test")
+        self.assertEqual([row["unavailable"] for row in items], [True, True, True, True, False])
+        self.assertEqual(items[0]["title"], "Unavailable video")
+        self.assertEqual(items[1]["title"], items[-1]["title"])
+        self.assertEqual(items.omitted, 0)
+
+    def test_hidden_notices_do_not_override_access_errors_or_unexplained_gaps(self):
+        alert = notice("1 unavailable video is hidden")
+        for html in (page([track()], 2, alerts=[alert], playlist_id="wrong"),
+                     page([track()], 2, alerts=[alert, notice("Sign in to continue")]),
+                     page([track()], 2, alerts=[notice("1 unavailable video is hidden", "ERROR")]),
+                     page([track()], 2, alerts=[notice("This playlist is unavailable")]),
+                     page([track()], 2, alerts=[alert, notice("2 unavailable videos are hidden")]),
+                     page([track()], 4, alerts=[alert]),
+                     page([track(3)], 1, alerts=[alert]),
+                     page([track(), track()], 3, alerts=[alert]),
+                     page([], 1, alerts=[alert])):
+            with self.subTest(html=html[-200:]), self.assertRaises(public.PlaylistError):
+                self.respond(html.replace("INNERTUBE_CLIENT_VERSION", "other"))
                 public.playlist("PL-test")
+
+        initial = page([track(), cursor()], 3, alerts=[alert])
+        for last in (continuation([]), continuation([track(2), cursor()]), '{"error": {}}',
+                     json.dumps(dict(json.loads(continuation([track(2)])), alerts=[notice("Sign in")]))):
+            with self.subTest(last=last), self.assertRaises(public.PlaylistError):
+                self.respond(initial, json.dumps({"alerts": [alert]}), last)
+                public.playlist("PL-test")
+
+    def test_hidden_notice_can_first_appear_on_a_later_page(self):
+        last = json.loads(continuation([track(3)]))
+        last["alerts"] = [notice("1 unavailable video is hidden")]
+        self.respond(page([track(), cursor()], 3), json.dumps(last))
+        items = public.playlist("PL-test")
+        self.assertEqual((len(items), items.omitted), (2, 1))
 
     def test_only_one_video_append_action_may_supply_a_continuation_page(self):
         payload = json.loads(continuation([track(2)]))

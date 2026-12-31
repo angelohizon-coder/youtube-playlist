@@ -1,5 +1,5 @@
 import {useEffect,useMemo,useRef,useState} from 'react'
-import {ArrowLeft,Check,Download,FileAudio,FolderOpen,FolderSearch,LoaderCircle,Search} from 'lucide-react'
+import {ArrowLeft,Check,Download,FileAudio,FolderOpen,FolderSearch,Info,LoaderCircle,Search} from 'lucide-react'
 import {request,external,type Report,type Song} from './api'
 import {initial,useQueue,type Config,type Exported,type Workspace} from './studioData'
 
@@ -65,6 +65,7 @@ export function Batch({report,downloads,disabled,lock,back,review,refresh}:Props
    const completed=new Set(Object.values(copies).map(c=>c.key))
    return report.rows.map((song,index):Entry=>{
      const status=group(song)
+     if(status==='unavailable')return {song,index,status}
      const saved=song.organizedPath||copies[index]?.path
      const candidate=song.candidates.length===1?song.candidates[0]:undefined
      let source:Source|undefined
@@ -90,6 +91,7 @@ export function Batch({report,downloads,disabled,lock,back,review,refresh}:Props
    if(filter==='missing'&&(status!=='missing'||saved))return false
    if(filter==='ready'&&!source)return false
    if(filter==='review'&&status!=='review'&&status!=='duplicate')return false
+   if(filter==='unavailable'&&status!=='unavailable')return false
    if(filter==='saved'&&!saved)return false
    const text=[song.title,song.artist,song.album,song.channel,source?.name].join(' ').toLowerCase()
    return words.every(w=>text.includes(w))
@@ -102,6 +104,7 @@ export function Batch({report,downloads,disabled,lock,back,review,refresh}:Props
  const available=unique(shown)
  const used=new Set(picked.map(e=>e.source!.key))
  const count=(status:string)=>entries.filter(e=>e.status===status).length
+ const unavailable=count('unavailable')
  const savedCount=entries.filter(e=>e.saved).length
  const verb=(picked.length?picked:shown.filter(e=>e.source)).some(e=>e.source?.mode==='drive')?'Download':'Save'
  function reset(){setPage(0);setSelected(new Set())}
@@ -190,7 +193,8 @@ export function Batch({report,downloads,disabled,lock,back,review,refresh}:Props
     <h1>Playlist batch<span className="period">.</span></h1>
     <p>{entries.length} {entries.length===1?'track':'tracks'} · {count('found')} found in {batchName} · {count('missing')} missing
       {count('review')+count('duplicate')>0&&' · '+(count('review')+count('duplicate'))+' to review'}
-      {count('unavailable')>0&&' · '+count('unavailable')+' unavailable'}{savedCount>0&&' · '+savedCount+' saved'}</p>
+      {unavailable>0&&' · '+unavailable+' unavailable'}{savedCount>0&&' · '+savedCount+' saved'}</p>
+    {report.playlistNotice&&<div className="notice playlistNotice" role="status"><Info/><span>{report.playlistNotice}</span></div>}
   </div>
   <div className="batchTools card">
    <div className="controls">
@@ -229,6 +233,7 @@ export function Batch({report,downloads,disabled,lock,back,review,refresh}:Props
     <select aria-label="Track status" disabled={busy} value={filter} onChange={e=>{setFilter(e.target.value);reset()}}>
      <option value="all">All tracks</option><option value="missing">Still missing</option><option value="ready">Ready to save</option>
      <option value="review">To review</option><option value="saved">Saved</option>
+     {unavailable>0&&<option value="unavailable">Unavailable</option>}
     </select>
     <button className="text" disabled={busy||!available.size} onClick={()=>setSelected(available)}>Select all ready</button>
     <button className="text" disabled={busy||!picked.length} onClick={()=>setSelected(new Set())}>Clear selection</button>
@@ -245,20 +250,21 @@ export function Batch({report,downloads,disabled,lock,back,review,refresh}:Props
        <input type="checkbox" aria-label={'Select '+song.title} disabled={busy||!source||duplicate} checked={checked} onChange={()=>toggle(index)}/>
        <div className="batchTrack"><b>{song.title}</b>
          <span>{[song.artist||song.channel,song.album].filter(Boolean).join(' · ')}</span>
-         {saved?<small className="savedPath"><Check/>Saved · {saved}</small>:
-          <small>{status==='found'?(cloud?'In Drive':'In folder'):reviewable?'Review match':status==='unavailable'?'Unavailable':'Missing'}
+         {status==='unavailable'?<small className="tag unavailable"><i/>Unavailable</small>:
+          saved?<small className="savedPath"><Check/>Saved · {saved}</small>:
+          <small>{status==='found'?(cloud?'In Drive':'In folder'):reviewable?'Review match':'Missing'}
            {source?' · '+source.name:''}{duplicate?' · Already selected':''}{e.repeat?' · Recording already saved':''}
           </small>}
          {log?.note&&<small role={log.state==='failed'?'alert':undefined}>{log.note}</small>}
        </div>
-       <div className="batchButtons">
+       {status!=='unavailable'&&<div className="batchButtons">
         {driveLink?<a {...external} href={driveLink}>Open in Drive</a>:
          !saved&&status!=='found'&&song.videoId&&<a {...external} href={'https://www.youtube.com/watch?v='+encodeURIComponent(song.videoId)}>YouTube</a>}
         {!saved&&reviewable&&<button className="outline" disabled={busy} onClick={()=>review(song)}>Review</button>}
         {!saved&&source&&<button className="outline" disabled={busy||duplicate} onClick={()=>save([e])}>
          {source.mode==='drive'?<><Download/>Download</>:<><FileAudio/>Save</>}</button>}
-        {!saved&&!source&&!e.repeat&&!reviewable&&status!=='unavailable'&&<button className="outline" disabled={busy} onClick={()=>pick(e)}>Choose file</button>}
-       </div>
+        {!saved&&!source&&!e.repeat&&!reviewable&&<button className="outline" disabled={busy} onClick={()=>pick(e)}>Choose file</button>}
+       </div>}
      </div>
    })}
    {last>0&&<div className="controls pages"><button className="text" disabled={!at} onClick={()=>move(at-1)}>Previous</button>

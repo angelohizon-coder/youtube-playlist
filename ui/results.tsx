@@ -1,5 +1,5 @@
 import {useState} from 'react'
-import {ArrowLeft,ArrowUpRight,Check,ChevronLeft,ChevronRight,Download,FileAudio,Search,Undo2,X} from 'lucide-react'
+import {ArrowLeft,ArrowUpRight,Check,ChevronLeft,ChevronRight,Download,FileAudio,Info,Search,Undo2,X} from 'lucide-react'
 import {external,labels,exportCSV,type Report,type Song,type SearchSnapshot,type Status} from './api'
 import {BatchSearch,ReleaseSearch} from './discovery'
 import {AudioPanel} from './audio'
@@ -41,6 +41,7 @@ export function Results({report,back,select,refreshed}:{report:Report;back:()=>v
        {' · '}{new Date(report.created*1000).toLocaleString()}</p>
    </div>
    <button className="outline" onClick={()=>exportCSV(report,rows)} disabled={!rows.length}><Download/>Export CSV</button>
+   {report.playlistNotice&&<div className="notice playlistNotice" role="status"><Info/><span>{report.playlistNotice}</span></div>}
   </div>
   <div className="counts">{filters.map(k=><button key={k} onClick={()=>change(k)} aria-pressed={filter===k}>
     <span className={'row '+k}><i/>{k==='all'?'All tracks':labels[k]}</span>
@@ -81,12 +82,14 @@ export function Results({report,back,select,refreshed}:{report:Report;back:()=>v
 }
 
 export function TrackDetails({song:s,demo,disabled,decide,onSaved,onConverting}:{song:Song;demo:boolean;disabled:boolean;decide:(pick:string)=>void;onSaved:()=>Promise<void>;onConverting:(active:boolean)=>void}){
- return <>
-  <div className="trackTitle"><b>{s.title}</b><small>{[s.artist||s.channel,s.album].filter(Boolean).join(' · ')}</small>
+ const details=<div className="trackTitle"><b>{s.title}</b><small>{[s.artist||s.channel,s.album].filter(Boolean).join(' · ')}</small>
    <p>{s.reason}</p>
    {s.organizedPath&&<small>Saved copy · {s.organizedPath}</small>}
-   {s.videoId&&<a {...external} href={'https://www.youtube.com/watch?v='+encodeURIComponent(s.videoId)}>View on YouTube <ArrowUpRight/></a>}
+   {s.status!=='unavailable'&&s.videoId&&<a {...external} href={'https://www.youtube.com/watch?v='+encodeURIComponent(s.videoId)}>View on YouTube <ArrowUpRight/></a>}
   </div>
+ if(s.status==='unavailable')return details
+ return <>
+  {details}
   {s.status==='missing'?<ReleaseSearch song={s} demo={demo} onSaved={onSaved} onConverting={onConverting}/>:s.candidates.map(c=><div key={c.id} className="match">
      <b>{c.name}</b><small>{c.path}</small>
      <div className="row between">
@@ -95,7 +98,7 @@ export function TrackDetails({song:s,demo,disabled,decide,onSaved,onConverting}:
      </div>
    </div>)}
    {demo&&s.candidates.length>0&&<p className="hint">This sample uses fictional filenames. Match decisions are available for your own scans.</p>}
-   {!demo&&s.status!=='missing'&&s.status!=='unavailable'&&<div className="discovery">
+   {!demo&&s.status!=='missing'&&<div className="discovery">
     <AudioPanel song={s} disabled={disabled} lock={onConverting}/>
    </div>}
    {!demo&&s.candidates.length>0&&!s.organizedPath&&<div className="modalBtns">

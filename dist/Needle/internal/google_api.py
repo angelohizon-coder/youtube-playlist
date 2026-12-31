@@ -263,6 +263,13 @@ def _source_id(value: str, drive=False) -> str:
     raise ValueError("Paste a YouTube or YouTube Music playlist link containing list=, or a playlist ID.")
 
 
+def unavailable_title(title):
+    return title.casefold().strip("[]") in {
+        "private video", "deleted video", "unavailable video", "video unavailable",
+        "unavailable song", "song unavailable", "unavailable track", "track unavailable",
+    }
+
+
 def playlist(token: str, url: str) -> list[dict]:
     items = _items(
         _YOUTUBE + "playlistItems", token, "items", part="snippet",
@@ -278,8 +285,7 @@ def playlist(token: str, url: str) -> list[dict]:
         tracks.append({
             "title": title or "Unavailable video", "channel": channel, "videoId": video_id,
             "artist": channel.removesuffix(" - Topic") if channel.endswith(" - Topic") else "",
-            "unavailable": not title or not video_id or title.casefold() in
-                           {"private video", "deleted video", "[private video]", "[deleted video]"},
+            "unavailable": not title or not video_id or unavailable_title(title),
         })
     if not tracks:
         raise ValueError("YouTube returned no items. The playlist may be empty or unsupported.")

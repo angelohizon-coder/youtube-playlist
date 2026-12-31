@@ -147,6 +147,27 @@ class LibraryTests(Workspace):
                 self.lib.scan(dict(form, source="text", text=form["link"]))
             self.assertEqual(len(self.lib.info()["history"]), 1)
 
+    def test_hidden_counts_persist_without_marking_unavailable_or_hidden_entries_missing(self):
+        (self.music / "North - Harbor.flac").touch()
+        (self.music / "North - Station.flac").touch()
+        form = dict(self.form, source="public", link="PLA PLB", batch=True)
+        first = library.public_playlist.PlaylistTracks(library.parse_list("North - Harbor\nNorth - Station"))
+        first[1]["unavailable"] = True
+        first.omitted = 1
+        second = library.public_playlist.PlaylistTracks(library.parse_list("North - Willow"))
+        for second.omitted, message in ((0, "1 unavailable track."), (2, "3 unavailable tracks."),
+                                        (None, "some unavailable tracks.")):
+            with self.subTest(message=message), patch.object(library.public_playlist, "playlist",
+                                                            side_effect=[first, second]):
+                report = self.lib.scan(form)
+                self.assertIn(message, report["playlistNotice"])
+                self.lib.refresh(report["id"])
+                saved = self.lib.report(report["id"])
+                self.assertEqual(saved["playlistNotice"], report["playlistNotice"])
+                self.assertEqual([r["status"] for r in saved["rows"]], ["found", "unavailable", "missing"])
+                self.assertEqual(saved["rows"][1]["candidates"], [])
+                self.assertEqual(self.lib.info()["history"][0]["missing"], 1)
+
     def test_recursive_inventory_ignores_non_media_and_directory_junctions(self):
         album = self.music / "Album"
         album.mkdir()

@@ -1,4 +1,4 @@
-﻿# Needle 1.8.1
+﻿# Needle 1.8.2
 
 Needle is a free Windows x64 app. Convert audio saves tagged copies of one recording or a playlist. Check playlist compares a playlist with your files. Use local or synced folders without a Google account, or connect Google Drive for a cloud inventory and optional downloads.
 
@@ -62,7 +62,9 @@ When available, copied rows keep the artist, album and a clean YouTube video lin
 
 Needle can suggest Japanese kana and Korean Hangul readings, bilingual titles and Mandarin pinyin when Windows ICU is available and the title or Language column identifies Chinese. Automatic readings are approximate. Supply aliases for unusual spellings and kanji readings. When duration is available, conflicting lengths prompt review. Optional search retries can send alternate titles, artists, aliases and albums to the selected services.
 
-YouTube link accepts up to 20 public or unlisted YouTube and YouTube Music playlists separated by spaces or new lines. The public reader uses playlist IDs and anonymous page tokens to read track details. It ignores share parameters and keeps underscores in playlist IDs. It follows the playlist across pages, preserves repeated tracks and checks the advertised count when available. When YouTube reports hidden entries, Needle asks for the public list with unavailable positions included. These positions stay marked unavailable.
+YouTube link accepts up to 20 public or unlisted YouTube and YouTube Music playlists separated by spaces or new lines. You can check these links without signing in or subscribing to Premium. Needle uses playlist IDs and anonymous page tokens to read track details. It ignores share parameters and keeps underscores in playlist IDs. It follows the playlist across pages, preserves repeated tracks and checks the advertised count when available.
+
+When YouTube reports hidden tracks, Needle requests the public list with unavailable entries shown. If YouTube still hides entries, Needle checks the visible tracks and shows a notice in Playlist batch and the saved report. The notice includes the hidden count when known. Needle skips hidden entries without guessing their titles or counting them as missing. A failed page, an unexpected gap or a different playlist ID still stops the scan.
 
 If Needle cannot verify the list, it saves no partial report. Open playlist displays a single playlist in your browser. Paste tracks instead keeps the chosen folder and any existing text. Copy the song rows from YouTube, paste them in batches if necessary and check the count before scanning. For multiple links, include the rows from all of them. If you already connected Google, Try My account retries the links with your authorized YouTube account. Needle never switches to account access automatically.
 
@@ -84,7 +86,7 @@ If setup fails, check that you downloaded the Desktop app JSON, selected the pro
 - Found uses a video ID in a filename or strong title and artist evidence. The checker uses filenames and playlist metadata. It cannot verify audio contents or identify arbitrary filenames.
 - Review includes uncertain artists, reordered words, phonetic spellings and alternate recordings. Compare the suggested paths, then confirm a match or mark the track as missing. Undo a decision from the track details.
 - Duplicates are multiple matching filenames. They can include different formats or editions. No files are changed.
-- Unavailable identifies items without a usable title, including inaccessible videos.
+- Unavailable shows entries YouTube marks as unplayable, private or deleted, along with entries that lack a usable title or video ID. Needle excludes them from matching and batch saves.
 - Export CSV exports the filtered rows across all pages. Choose All tracks first for the complete report. The CSV can include file paths and search links. Treat it as private.
 
 ## Find releases

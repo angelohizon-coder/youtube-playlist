@@ -341,6 +341,7 @@ class Library:
         return _search_fields(track, {artist_key: aliases, track_key: query})
 
     def scan(self, form, demo=False):
+        omissions = []
         if demo:
             tracks, files = sample()
             name = "Sunday mixtape"
@@ -373,7 +374,10 @@ class Library:
             if not files and not (form.get("batch") is True and location != "names" and isinstance(files, MediaFiles)):
                 raise ValueError("No supported media files found. Check your folder or filename list and try again. No tracks were marked missing.")
             for url in urls:
-                tracks.extend(public_playlist.playlist(url) if source == "public" else google_api.playlist(token, url))
+                items = public_playlist.playlist(url) if source == "public" else google_api.playlist(token, url)
+                if isinstance(items, public_playlist.PlaylistTracks) and items.omitted != 0:
+                    omissions.append(items.omitted)
+                tracks.extend(items)
                 if len(tracks) > 10000:
                     raise ValueError("Scan up to 10,000 tracks at a time. Choose fewer playlists.")
             name = form.get("name", "").strip()[:120] or (
@@ -392,6 +396,10 @@ class Library:
                          sorted(x['id'] for x in match['candidates']))
             rows.append(dict(**track, **match, key=key))
         info = dict(name=name, created=int(time.time()), fileCount=len(files), demo=demo, rows=rows)
+        if omissions:
+            count = sum(omissions) if None not in omissions else None
+            amount = "1 unavailable track" if count == 1 else f"{count or 'some'} unavailable tracks"
+            info["playlistNotice"] = f"YouTube hid {amount}. The totals include only visible entries."
         if form.get("library") == "drive":
             info["driveFolder"] = form["folder"]
         if isinstance(files, MediaFiles):

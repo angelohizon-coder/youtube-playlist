@@ -116,6 +116,12 @@ class ModernPlaylistTests(unittest.TestCase):
         for req in (first, *following):
             self.assertFalse(req.has_header("Authorization") or req.has_header("Cookie"))
 
+    def test_modern_unplayable_card_preserves_title_and_position(self):
+        self.respond(page([video(isPlayable=False), video(SECOND, "Second")], 2))
+        tracks = public.playlist(PAGE)
+        self.assertEqual([(row["title"], row["unavailable"]) for row in tracks],
+                         [("First", True), ("Second", False)])
+
     def test_legacy_executor_token_and_numeric_count(self):
         command = {**path(BROWSE), "continuationCommand": {"token": "nested"}}
         self.respond(page([deleted(1), executor(command)], 2, legacy=True), continuation(video()))

@@ -93,13 +93,14 @@ class GoogleTests(unittest.TestCase):
         request.side_effect = [
             {"items": [track], "nextPageToken": "more"},
             {"items": [track, {"snippet": {"title": "Private video", "resourceId": {"videoId": "private"}}},
-                       {"snippet": {"title": "Deleted video"}}, {}]},
+                       {"snippet": {"title": "Deleted video"}}, {},
+                       {"snippet": {"title": "[Unavailable video]", "resourceId": {"videoId": "blocked"}}}]},
         ]
         tracks = google.playlist("token", "https://music.youtube.com/playlist?list=PL-1_2&si=foo")
-        self.assertEqual(len(tracks), 5)
+        self.assertEqual(len(tracks), 6)
         self.assertEqual(tracks[0], tracks[1])
         self.assertEqual(tracks[0]["artist"], "Artist")
-        self.assertEqual([t["unavailable"] for t in tracks], [False, False, True, True, True])
+        self.assertEqual([t["unavailable"] for t in tracks], [False, False, True, True, True, True])
         self.assertEqual(request.call_args.kwargs["params"]["pageToken"], "more")
         self.assertEqual(request.call_args.kwargs["params"]["playlistId"], "PL-1_2")
 

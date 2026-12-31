@@ -65,6 +65,11 @@ header nav button[aria-pressed=true]{border-color:var(--accent)}
 .scan .actions{margin-top:20px;padding:22px 0 0;flex-wrap:wrap}
 .scan .actions .controls{margin-left:auto}
 .workspace .recent{margin-top:24px}
+.playlistNotice{flex-basis:100%;align-items:flex-start;background:var(--paper);border:1px solid var(--line);line-height:1.5;overflow-wrap:anywhere}
+.playlistNotice .lucide{margin-top:2px;color:var(--dim)}
+.reportHead .playlistNotice{margin-top:4px}
+.track:has(.tag.unavailable) .album{background:var(--pale);color:var(--dim)}
+.batchRow:has(.tag.unavailable) .batchTrack{grid-column:2/-1}
 .tablehead{flex-wrap:wrap}
 .tablehead h2{margin-right:auto}
 .tablehead .outline{font-size:13px;min-height:39px}

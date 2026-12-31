@@ -23,6 +23,16 @@ _VERSION = re.compile(r'"INNERTUBE_(?:CONTEXT_)?CLIENT_VERSION"\s*:\s*"([0-9.]{1
 _FALLBACK = "Use Paste list to import the track names instead."
 _VIDEOS = {"playlistVideoRenderer", "lockupViewModel", "richItemRenderer"}
 _CURSORS = {"continuationItemRenderer", "continuationItemViewModel"}
+_HIDDEN = re.compile(
+    r"(?:(?P<count>one|[1-9]\d{0,4}|[1-9]\d?,\d{3}) |some )?"
+    r"(?:unavailable (?:videos?|songs?|tracks?) (?:is|are) hidden"
+    r"|(?:videos?|songs?|tracks?)(?: in this playlist)? (?:is|are) unavailable)"
+)
+
+
+class PlaylistTracks(list):
+    """Actual returned rows only. None means YouTube hid an unspecified number."""
+    omitted: int | None = 0
 
 
 class PlaylistError(ValueError):
@@ -104,14 +114,15 @@ def _lockup(item):
     """Map a modern video card to the same fields used by playlistVideoRenderer."""
     if item.get("contentType") != "LOCKUP_CONTENT_TYPE_VIDEO":
         raise ValueError
-    model = item["metadata"]["lockupMetadataViewModel"]
+    model = item.get("metadata", {}).get("lockupMetadataViewModel", {})
     rows = model.get("metadata", {}).get("contentMetadataViewModel", {}).get("metadataRows", [])
     parts = rows[0].get("metadataParts", []) if rows else []
     channel = parts[0].get("text", {}) if parts else {}
     tap = item.get("rendererContext", {}).get("commandContext", {}).get("onTap", {})
     endpoint = tap.get("innertubeCommand", {})
     video = dict(videoId=item.get("contentId"), title=model.get("title", {}), shortBylineText=channel,
-                 navigationEndpoint=endpoint, isPlayable=item.get("isPlayable", True))
+                 navigationEndpoint=endpoint, isPlayable=item.get("isPlayable", True),
+                 unplayableText=item.get("unplayableText"))
     image = item.get("contentImage", {}).get("thumbnailViewModel", {})
     for overlay in image.get("overlays", []):
         for badge in overlay.get("thumbnailBottomOverlayViewModel", {}).get("badges", []):
@@ -133,24 +144,21 @@ def _video(row):
     return row["playlistVideoRenderer"]
 
 
-def _track(item, playlist_id, number):
+def _track(item, playlist_id):
     watch = item.get("navigationEndpoint", {}).get("watchEndpoint", {})
     if watch.get("playlistId", playlist_id) != playlist_id:
-        raise ValueError
-    index = _text(item.get("index", {})).replace(",", "")
-    if index and index != str(number):
         raise ValueError
     title = _text(item.get("title", {}))
     channel = _text(item.get("shortBylineText") or item.get("longBylineText") or {})
     video_id = item.get("videoId") or ""
-    if (not title and not video_id) or len(title) + len(channel) > 512:
+    blocked = item.get("isPlayable") is False or bool(item.get("unplayableText"))
+    if (not title and not video_id and not blocked) or len(title) + len(channel) > 512:
         raise ValueError
     if watch.get("videoId", video_id) != video_id or (video_id and not google_api._ID.fullmatch(video_id)):
         raise ValueError
     return dict(title=title or "Unavailable video", videoId=video_id, channel=channel, **duration(item),
                 artist=channel.removesuffix(" - Topic") if channel.endswith(" - Topic") else "",
-                unavailable=not title or not video_id or item.get("isPlayable") is False or
-                title.casefold() in {"private video", "deleted video", "[private video]", "[deleted video]"})
+                unavailable=blocked or not title or not video_id or google_api.unavailable_title(title))
 
 
 def _verify_identity(data, listing, playlist_id, tab):
@@ -198,19 +206,20 @@ def _expected_count(data, model):
     return totals.pop() if totals else None
 
 
-def _alerts(page, playlist_id, *, allow_hidden=False):
-    """Only an explicit notice about hidden rows is recoverable, never a sign-in error."""
+def _alerts(page, playlist_id, hidden=None):
+    """Return None for no notice, zero for unspecified omissions, or a stated count."""
     if "error" in page:
         raise PlaylistError(playlist_id, "YouTube returned an error while reading the public playlist.")
-    hidden = False
     for item in page.get("alerts", []):
         alert = item.get("alertRenderer") or item.get("alertWithButtonRenderer", {})
-        message = _text(alert.get("text", {})).casefold().rstrip(".")
-        if (allow_hidden and alert.get("type") == "INFO" and
-                message in ("unavailable videos are hidden", "some unavailable videos are hidden")):
-            hidden = True
-        else:
+        message = " ".join(_text(alert.get("text", {})).casefold().split()).rstrip(".")
+        notice = _HIDDEN.fullmatch(message)
+        if not notice or alert.get("type") not in ("INFO", "WARNING"):
             raise PlaylistError(playlist_id, "YouTube flagged this playlist as unavailable or incomplete.")
+        count = 1 if notice["count"] == "one" else int((notice["count"] or "0").replace(",", ""))
+        if hidden and count and hidden != count:
+            raise PlaylistError(playlist_id, "YouTube changed the number of hidden tracks during the scan.")
+        hidden = hidden or count
     return hidden
 
 
@@ -268,32 +277,20 @@ def _browse(version, deadline, **fields):
     return json.loads(_read(request, deadline))
 
 
-def _first_page(html, playlist_id, version, deadline):
+def _first_page(html, playlist_id):
     # Decode only the JSON object. Never execute page scripts or follow page links.
     match = _INITIAL.search(html)
     if not match:
         raise PlaylistError(playlist_id, "YouTube returned a page without public playlist data.")
     data, _ = json.JSONDecoder().raw_decode(html, match.end())
-    hidden = _alerts(data, playlist_id, allow_hidden=True)
+    hidden = _alerts(data, playlist_id)
     rows, total = _listing(data, playlist_id)
-    if hidden:
-        # Ask the same public playlist for its "Show unavailable videos" view.
-        # Deleted/private slots must be accounted for, never guessed or skipped.
-        if not version:
-            raise PlaylistError(playlist_id, "YouTube hid unavailable entries in this playlist.")
-        expanded = _browse(version, deadline, browseId="VL" + playlist_id, params="wgYCCAA%3D")
-        _alerts(expanded, playlist_id)
-        rows, visible = _listing(expanded, playlist_id)
-        if total is None:
-            total = visible
-        if total is None or (visible is not None and total != visible):
-            raise PlaylistError(playlist_id, "YouTube did not confirm the total including unavailable videos.")
     return rows, total, hidden
 
 
-def _next_page(cursor, version, deadline, playlist_id):
+def _next_page(cursor, version, deadline, playlist_id, hidden):
     page = _browse(version, deadline, continuation=cursor)
-    _alerts(page, playlist_id)
+    hidden = _alerts(page, playlist_id, hidden)
     # Unrelated response actions (e.g. tracking updates) are not track pages.
     pages = []
     for field in ("onResponseReceivedActions", "onResponseReceivedEndpoints", "onResponseReceivedCommands"):
@@ -306,7 +303,7 @@ def _next_page(cursor, version, deadline, playlist_id):
             raise ValueError
         pages.append(_rows(continuation))
     rows, = pages
-    return rows
+    return rows, hidden
 
 
 def _cursor(row):
@@ -333,6 +330,17 @@ def _cursor(row):
     return token
 
 
+def _includes_visible_tracks(full, rows, hidden, playlist_id):
+    """An expanded view must add unavailable slots and retain the visible songs in order."""
+    visible = [_track(_video(row), playlist_id) for row in rows if _VIDEOS.intersection(row)]
+    minimum = max(1, hidden)
+    if len(full) < len(visible) + minimum or sum(t["unavailable"] for t in full) < minimum:
+        return False
+    # Consume each ID once so repeated songs cannot collapse into one.
+    ids = (track["videoId"] for track in full if not track["unavailable"])
+    return all(item["videoId"] in ids for item in visible if not item["unavailable"])
+
+
 def _collect(playlist_id):
     deadline = time.monotonic() + 90
     params = urlencode({"list": playlist_id, "hl": "en"})
@@ -340,10 +348,32 @@ def _collect(playlist_id):
     html = _read(request, deadline)
     match = _VERSION.search(html)
     version = match[1] if match else None
-    rows, total, hidden = _first_page(html, playlist_id, version, deadline)
+    rows, total, hidden = _first_page(html, playlist_id)
+    if hidden is not None and version:
+        # Prefer actual unavailable entries at their original positions. The
+        # optional expanded view may itself be missing or still hide tracks.
+        # Never mix its rows or cursors into the original public listing.
+        try:
+            expanded = _browse(version, deadline, browseId="VL" + playlist_id, params="wgYCCAA%3D")
+            if _alerts(expanded, playlist_id) is None:
+                expanded_rows, expanded_total = _listing(expanded, playlist_id)
+                expected = expanded_total if expanded_total is not None else total
+                if expected is not None and (total is None or expected in (total, total + hidden)):
+                    full = _read_pages(playlist_id, expanded_rows, expected, None, version, deadline)
+                    if full.omitted == 0 and _includes_visible_tracks(full, rows, hidden, playlist_id):
+                        return full
+        except (OSError, HTTPException, ValueError, KeyError, TypeError, AttributeError, RecursionError):
+            # The independently verified visible page is still useful. It must
+            # complete every page and satisfy the checks below before returning.
+            pass
+    return _read_pages(playlist_id, rows, total, hidden, version, deadline)
+
+
+def _read_pages(playlist_id, rows, total, hidden, version, deadline):
     if total is not None and total > 10000:
         raise PlaylistError(playlist_id, "The playlist exceeds Needle’s limit of 10,000 tracks.")
-    tracks = []
+    tracks = PlaylistTracks()
+    position = 0
     seen = set()
     while True:
         cursor = None
@@ -355,25 +385,41 @@ def _collect(playlist_id):
             if _VIDEOS.intersection(row):
                 if len(tracks) >= 10000:
                     raise PlaylistError(playlist_id, "The playlist exceeds Needle’s limit of 10,000 tracks.")
-                tracks.append(_track(_video(row), playlist_id, len(tracks) + 1))
+                item = _video(row)
+                index = _text(item.get("index", {})).replace(",", "")
+                if index and not re.fullmatch(r"[1-9][0-9]{0,4}", index):
+                    raise ValueError
+                number = int(index) if index else position + 1
+                # Some pages renumber the visible tracks and others leave gaps.
+                # Only an explicit availability notice can explain a forward gap.
+                if number <= position or number > 10000 or (hidden is None and number != position + 1):
+                    raise ValueError
+                position = number
+                tracks.append(_track(item, playlist_id))
             else:
                 if not i or i != len(rows) - 1:
                     raise ValueError
                 cursor = _cursor(row)
         if cursor is None:
-            if total is not None and total != len(tracks):
+            difference = total - len(tracks) if total is not None else 0
+            gaps = position - len(tracks)
+            if difference < 0 or (difference and hidden not in (0, difference)):
                 raise PlaylistError(playlist_id, f"YouTube listed {total} tracks but returned {len(tracks)}.")
-            if hidden and not any(track["unavailable"] for track in tracks):
-                raise PlaylistError(playlist_id, "YouTube still hid unavailable entries in this playlist.")
+            if (hidden and gaps > hidden) or (difference and gaps > difference):
+                raise PlaylistError(playlist_id, "YouTube skipped more entries than it reported.")
+            if hidden is not None:
+                # The header sometimes counts only visible items. Do not invent
+                # placeholders or silently label a visible-only import complete.
+                tracks.omitted = hidden or difference or None
             return tracks
         if not version or cursor in seen or len(seen) >= 99:
             raise PlaylistError(playlist_id, f"YouTube did not provide a usable next page after {len(tracks)} tracks.")
         seen.add(cursor)
-        rows = _next_page(cursor, version, deadline, playlist_id)
+        rows, hidden = _next_page(cursor, version, deadline, playlist_id, hidden)
 
 
-def playlist(url: str) -> list[dict]:
-    """Read the entire anonymous playlist or fail before saving any matches."""
+def playlist(url: str) -> PlaylistTracks:
+    """Read every public page and distinguish hidden entries from failed imports."""
     playlist_id = google_api._source_id(url)
     try:
         return _collect(playlist_id)

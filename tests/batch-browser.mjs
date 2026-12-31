@@ -28,7 +28,7 @@ for(const title of [...ready,'Willow'])copyFileSync(silent,source(title))
 
 const code=String.raw`
 from pathlib import Path
-import sys,shutil,traceback
+import sys,shutil,traceback,json
 base=Path(sys.argv[1])
 def offline(event,args):
     if event=="socket.connect" or (event=="socket.getaddrinfo" and args[0] not in ("127.0.0.1","localhost")):
@@ -41,7 +41,26 @@ app.choose_folder=lambda: str(base/"Recordings")
 def choose(kind,initial=None):
     return str(base/{"source":"Alternate","output":"Output","file":"Manual.wav"}[kind])
 studio._choose=choose
+read_playlist=public_playlist.playlist
+def hidden_page(request,deadline):
+    assert request.full_url=="https://www.youtube.com/playlist?list=PLHidden&hl=en"
+    rows=[]
+    for i,title in enumerate(("Harbor","Station","Willow"),1):
+        rows.append({"playlistVideoRenderer":{
+            "index":{"simpleText":str(i)},"title":{"simpleText":title},"videoId":f"Hidden{i:05d}",
+            "shortBylineText":{"simpleText":"North - Topic"},"isPlayable":i!=2}})
+    listing={"playlistVideoListRenderer":{"playlistId":"PLHidden","contents":rows}}
+    section={"itemSectionRenderer":{"contents":[listing]}}
+    content={"sectionListRenderer":{"contents":[section]}}
+    tab={"tabRenderer":{"selected":True,"content":content}}
+    data={"contents":{"twoColumnBrowseResultsRenderer":{"tabs":[tab]}},
+          "header":{"playlistHeaderRenderer":{"numVideosText":{"simpleText":"4 videos"}}},
+          "alerts":[{"alertWithButtonRenderer":{"type":"INFO","text":{"simpleText":"1 unavailable video is hidden"}}}]}
+    return "<script>var ytInitialData = "+json.dumps(data)+";</script>"
+public_playlist._read=hidden_page
 def playlist(key):
+    if key=="PLHidden":
+        return read_playlist(key)
     titles={"PLBatch":["Harbor","Willow","Station","Frost","Comet"],
             "PLDrive":["Canal","Amber","Beacon","Delta","Canal"]}[key]
     return [dict(title=title,artist="North",channel="North - Topic",videoId=f"{key[2:]}{i:06d}")
@@ -147,6 +166,52 @@ try{
    }
    return route.continue()
  })
+ // Parse the synthetic public page through the real parser. One entry is omitted.
+ // Station is present but unplayable even though a matching file exists on this PC.
+ await openBatch('PLHidden')
+ await click('Browse folders')
+ await check('Willow')
+ const notice=page.locator('.playlistNotice[role=status]')
+ await notice.waitFor()
+ const message=await notice.innerText()
+ for(const word of [/YouTube/,/\b1\b/,/visible/i])assert.match(message,word)
+ assert.equal(await rows.count(),3)
+ await click('Select all ready')
+ await button('Save selected (1)').waitFor()
+ assert(await select('Harbor').isChecked())
+ assert(!await select('Willow').isChecked())
+ assert(await select('Station').isDisabled())
+ assert(!await select('Station').isChecked())
+ const status=page.getByLabel('Track status')
+ await status.selectOption('unavailable')
+ await row('Station').getByText('Unavailable',{exact:true}).waitFor()
+ assert.equal(await rows.count(),1)
+ assert.equal(await rows.locator('button,a').count(),0)
+ assert(await button('Select all ready').isDisabled())
+ assert(await button('Save selected (0)').isDisabled())
+ await shot('unavailable')
+ await status.selectOption('missing')
+ await row('Willow').waitFor()
+ assert.equal(await rows.count(),1)
+
+ // The notice persists when the saved comparison is reopened outside the queue.
+ await click('Check playlist')
+ await page.locator('.recent .past').first().click()
+ await page.locator('.reportHead .playlistNotice').waitFor()
+ assert.equal(await notice.innerText(),message)
+ await page.locator('.counts button').filter({hasText:'Unavailable'}).click()
+ await page.locator('.track').filter({hasText:'Station'}).waitFor()
+ assert.equal(await page.locator('.track').count(),1)
+ await click('View details')
+ const details=page.getByRole('dialog')
+ await details.waitFor()
+ assert.equal(await details.locator('a,.audioPanel,.discovery').count(),0)
+ assert.equal(await details.getByRole('button').count(),1)
+ await click('Close',details)
+ assert.equal(writes.length,0)
+ assert.deepEqual(readdirSync(output),[])
+ assert(!existsSync(driveLog))
+ await click('Convert audio')
  await openBatch('PLBatch')
  await click('Google Drive')
  assert(await button('Check tracks').isDisabled())
@@ -157,6 +222,8 @@ try{
  await click('Browse folders')
  await shot('input')
  await check('Willow')
+ assert.equal(await notice.count(),0)
+ assert.equal(await status.locator('option[value=unavailable]').count(),0)
  await click('Choose destination')
  await page.getByLabel('Output format').selectOption('flac')
  await button('Choose file',row('Willow')).waitFor()
@@ -270,7 +337,7 @@ try{
  assert.deepEqual(readFileSync(silent),original)
  assert(!existsSync(path.join(home,'unexpected-network.txt')))
  assert.deepEqual(errors,[])
- console.log('Passed offline playlist batch checks, missing-first order, individual and selected saves, pause, stop, retry, alternate recordings, simulated Drive permissions, download isolation and source preservation.')
+ console.log('Passed offline playlist batch checks, hidden and unavailable tracks, missing-first order, individual and selected saves, pause, stop, retry, alternate recordings, simulated Drive permissions, download isolation and source preservation.')
 }catch(error){
  const report=path.join(home,'server-error.txt')
  if(existsSync(report))console.error(readFileSync(report,'utf8'))
